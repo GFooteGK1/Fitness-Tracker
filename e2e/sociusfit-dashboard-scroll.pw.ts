@@ -312,6 +312,27 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
   test.describe(`SociusFit at ${viewport.width} × ${viewport.height}`, () => {
     test.use({ viewport, isMobile: true, hasTouch: true })
 
+    test('keeps all three view buttons in one row inside mobile safe areas', async ({ page }) => {
+      const widget = await openDashboard(page, request => request.method === 'ui/initialize'
+        ? { hostContext: { ...hostContext, safeAreaInsets: { left: 32, right: 32 } } }
+        : defaultHostResponse(request))
+      const navigation = widget.getByRole('navigation', { name: 'SociusFit views' })
+      const buttons = navigation.getByRole('button')
+      await expect(buttons).toHaveText(['Today', 'Training Activity', 'Nutrition'])
+
+      const { row, targets } = await navigation.evaluate(element => ({
+        row: element.getBoundingClientRect().toJSON(),
+        targets: Array.from(element.querySelectorAll('button'), button => button.getBoundingClientRect().toJSON()),
+      }))
+      for (const target of targets) {
+        expect(target.top).toBe(targets[0].top)
+        expect(target.left).toBeGreaterThanOrEqual(row.left)
+        expect(target.right).toBeLessThanOrEqual(row.right)
+        expect(target.width).toBeGreaterThanOrEqual(44)
+        expect(target.height).toBeGreaterThanOrEqual(44)
+      }
+    })
+
     test('shows training progress above the workout list and fits long records on mobile', async ({ page }) => {
       let progressReads = 0
       const widget = await openDashboard(page, request => {
