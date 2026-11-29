@@ -269,7 +269,7 @@ ${nutritionStyles}
       <time id="today-date" hidden></time>
       <nav id="view-switch" class="view-switch" aria-label="SociusFit views" hidden>
         <button id="show-today" type="button" aria-pressed="true" aria-controls="today-content">Today</button>
-        <button id="show-activity" type="button" aria-pressed="false" aria-controls="activity-content" hidden>Training Activity</button>
+        <button id="show-activity" type="button" aria-pressed="false" aria-controls="activity-content" hidden>History</button>
         <button id="show-nutrition" type="button" aria-pressed="false" aria-controls="nutrition-content" hidden>Nutrition</button>
       </nav>
     </header>
@@ -1402,12 +1402,13 @@ ${mcpHostBridgeScript}
         refreshNutrition();
       }
 
+      const views = ['today', 'activity', 'nutrition'];
       function openView(view) {
-        if (activeView === view || byId('show-' + view).hidden) return;
+        const button = byId('show-' + view);
+        if (activeView === view || button.hidden) return;
         activeView = view;
-        const views = { today: 'Today', activity: 'Training Activity', nutrition: 'Nutrition' };
-        byId('view-title').textContent = views[view];
-        for (const key of Object.keys(views)) {
+        byId('view-title').textContent = button.textContent;
+        for (const key of views) {
           byId('show-' + key).setAttribute('aria-pressed', String(key === view));
           if (key !== 'today') byId(key + '-content').hidden = key !== view;
         }
@@ -1426,7 +1427,7 @@ ${mcpHostBridgeScript}
         }
       }
 
-      for (const view of ['today', 'activity', 'nutrition']) {
+      for (const view of views) {
         byId('show-' + view).addEventListener('click', () => openView(view));
       }
       byId('nutrition-retry').addEventListener('click', () => void loadNutrition(true));
