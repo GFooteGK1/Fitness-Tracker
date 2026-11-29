@@ -1083,7 +1083,7 @@ describe('SociusFit dashboard', () => {
     expect(element('progress-record-count').hidden).toBe(true)
   })
 
-  it('opens Training Activity on the last workout and jumps directly to another workout date', async () => {
+  it('opens History on the last workout and jumps directly to another workout date', async () => {
     const { widget, element, requests, setMealCount } = mountWidget({
       status: 'unscheduled', source: 'accepted_plan', title: 'No workout scheduled today', reason: null, sessions: [],
     }, undefined, { lastWorkoutDate: '2026-11-18' })
@@ -1092,10 +1092,10 @@ describe('SociusFit dashboard', () => {
     for (const id of retiredControls) expect(widget.getElementById(id)).toBeNull()
 
     expect(element('show-today').textContent).toBe('Today')
-    expect(element('show-activity').textContent).toBe('Training Activity')
+    expect(element('show-activity').textContent).toBe('History')
     element('show-activity').click()
     await vi.waitFor(() => expect(element('activity-card').hidden).toBe(false))
-    expect(element('view-title').textContent).toBe('Training Activity')
+    expect(element('view-title').textContent).toBe('History')
     const workoutDate = element('activity-date') as HTMLInputElement
     expect(widget.querySelector('label[for="activity-date"]')?.textContent?.trim()).toBe('Workout date')
     expect(workoutDate.type).toBe('date')

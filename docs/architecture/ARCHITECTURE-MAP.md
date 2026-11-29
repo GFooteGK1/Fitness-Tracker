@@ -73,7 +73,7 @@ card is visible and expanded. Provider timestamps inform the dashboard's
 local-day labels. Check-in guidance does not use those values. The latest
 completed workout appears third in a collapsed card and groups saved sets.
 
-Training Activity uses owner-scoped reads for training totals, workout mix, recent
+History uses owner-scoped reads for training totals, workout mix, recent
 personal records, and past workouts. Its date picker opens on the latest saved
 workout when available. The inline Activity card also shows logged meals. Nutrition
 reads macro totals and current targets while its tab is visible. Meal creation and

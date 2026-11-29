@@ -2,6 +2,7 @@ import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 
 export const activityStyles = String.raw`
     .view-switch { display: flex; flex-wrap: nowrap; gap: .5rem; margin-top: .85rem; }
+    .view-switch > button { white-space: nowrap; }
     .view-switch button[aria-pressed="false"] {
       color: var(--foreground);
       background: var(--surface);

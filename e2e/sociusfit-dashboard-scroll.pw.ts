@@ -318,18 +318,28 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         : defaultHostResponse(request))
       const navigation = widget.getByRole('navigation', { name: 'SociusFit views' })
       const buttons = navigation.getByRole('button')
-      await expect(buttons).toHaveText(['Today', 'Training Activity', 'Nutrition'])
+      await expect(buttons).toHaveText(['Today', 'History', 'Nutrition'])
 
       const { row, targets } = await navigation.evaluate(element => ({
         row: element.getBoundingClientRect().toJSON(),
-        targets: Array.from(element.querySelectorAll('button'), button => button.getBoundingClientRect().toJSON()),
+        targets: Array.from(element.querySelectorAll('button'), button => {
+          const label = button.ownerDocument.createRange()
+          label.selectNodeContents(button)
+          return {
+            bounds: button.getBoundingClientRect().toJSON(),
+            labelBounds: Array.from(label.getClientRects(), rect => rect.toJSON()),
+          }
+        }),
       }))
-      for (const target of targets) {
-        expect(target.top).toBe(targets[0].top)
+      for (const { bounds: target, labelBounds } of targets) {
+        expect(target.top).toBe(targets[0].bounds.top)
         expect(target.left).toBeGreaterThanOrEqual(row.left)
         expect(target.right).toBeLessThanOrEqual(row.right)
         expect(target.width).toBeGreaterThanOrEqual(44)
         expect(target.height).toBeGreaterThanOrEqual(44)
+        expect(labelBounds).toHaveLength(1)
+        expect(labelBounds[0].left).toBeGreaterThanOrEqual(target.left)
+        expect(labelBounds[0].right).toBeLessThanOrEqual(target.right)
       }
     })
 
@@ -339,7 +349,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         if (request.params?.name === 'read_socius_training_progress') progressReads += 1
         return defaultHostResponse(request)
       })
-      await widget.getByRole('button', { name: 'Training Activity' }).tap()
+      await widget.getByRole('button', { name: 'History', exact: true }).tap()
       const card = widget.locator('#training-progress')
       const summary = card.locator('summary')
       await expect(card).toHaveJSProperty('open', false)
@@ -408,9 +418,10 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await tapInPlace(page, refresh)
       await expect(widget.getByText('Nutrition totals refreshed.')).toBeVisible()
 
-      const historyTab = viewSwitch.getByRole('button', { name: 'Training Activity' })
+      const historyTab = viewSwitch.getByRole('button', { name: 'History', exact: true })
       await historyTab.tap()
       await expect(historyTab).toHaveAttribute('aria-pressed', 'true')
+      await expect(widget.getByRole('heading', { name: 'History', exact: true })).toBeVisible()
       await expect(widget.locator('#activity-load')).toBeEmpty()
       const lastWorkoutDetail = widget.getByText(finalWorkoutDetail, { exact: true })
       const trainingHistory = widget.locator('#activity-card')

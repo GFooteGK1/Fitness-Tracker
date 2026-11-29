@@ -7,7 +7,7 @@ import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type Cont
 export const sociusTrainingProgressTool = {
   name: 'read_socius_training_progress',
   title: 'Read SociusFit training progress',
-  description: 'Read the athlete’s workout counts, training mix, and recent improvements for the Training Activity view.',
+  description: 'Read the athlete’s workout counts, training mix, and recent improvements for the History view.',
   inputSchema: {
     type: 'object',
     properties: { timezone: { type: 'string', maxLength: 100 } },
