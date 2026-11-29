@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createHmac, generateKeyPairSync, randomBytes, sign, timingSafeEqual } from 'node:crypto'
+import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign, timingSafeEqual } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -8,6 +8,11 @@ import { authorizeCoachingBearer, coachingOAuthConfig, type CoachingOAuthConfig 
 import { handleCoachingMcp } from '../../app/lib/coach/coaching-mcp-http'
 import { decideCoachingConsent, readCoachingConsent, coachingConsentRedirect, coachingConsentSuccessRedirect } from '../../app/lib/auth/coaching-consent'
 import { contextClient, contextRows } from '../fixtures/coaching-context'
+
+import * as supabaseServer from '../../app/lib/auth/supabase-server'
+import { GET as getWorkoutOutcomes } from '../../app/api/ops/workout-save-outcomes/route'
+import { workoutOutcomeFixture, workoutJournalClient } from '../database/workout-outcome-fixture'
+import { mcpOwnerClient } from '../database/mcp-activity-fixture'
 
 const owner = '10000000-0000-4000-8000-000000000001', other = '10000000-0000-4000-8000-000000000002'
 const clientId = '20000000-0000-4000-8000-000000000001', authorizationId = 'abcdefghijklmnopqrstuvwxyz234567'
@@ -161,6 +166,56 @@ describe('owner OAuth bearer verification with real SDK JWT signatures and synth
     await expect(authorizeCoachingBearer(request(jwt), config, fixture.dependencies)).resolves.toHaveProperty('principal')
     expect(fixture.dependencies.fetch).toHaveBeenCalledOnce()
   })
+  it('submits an authenticated workout over MCP and reads the verified observation from the replay route', async () => {
+    const sql = await workoutOutcomeFixture()
+    const pilotToken = 'synthetic-http-workout-outcome-qualification'
+    vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
+    vi.stubEnv('VERCEL_ENV', '')
+    vi.stubEnv('SOCIUS_WORKOUT_OUTCOME_ENVIRONMENT', 'controlled')
+    vi.stubEnv('SOCIUS_WORKOUT_OUTCOME_OWNER_ID', owner)
+    vi.stubEnv('SOCIUS_WORKOUT_OUTCOME_REPLAY_TOKEN', pilotToken)
+    const journal = vi.spyOn(supabaseServer, 'createServiceRoleClient').mockReturnValue(
+      workoutJournalClient(sql) as unknown as ReturnType<typeof supabaseServer.createServiceRoleClient>)
+    const fixture = provider()
+    const signedClient = fixture.dependencies.client
+    fixture.dependencies.client = jwt => {
+      const db = signedClient(jwt)
+      const records = mcpOwnerClient(sql, owner).db
+      db.from = records.from
+      db.rpc = records.rpc
+      return db
+    }
+    const transport = new StreamableHTTPClientTransport(new URL(config.resource), {
+      requestInit: { headers: { Authorization: 'Bearer ' + token() } },
+      fetch: (input, init) => handleCoachingMcp(new Request(input, init), config, fixture.dependencies),
+    })
+    const client = new Client({ name: 'synthetic-workout-owner', version: '1' })
+    try {
+      await sql.query('INSERT INTO auth.users(id) VALUES ($1)', [owner])
+      await sql.exec('SET ROLE authenticated')
+      await sql.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [owner])
+      await client.connect(transport)
+      const field = { origin: 'athlete_reported', reviewState: 'athlete_confirmed', sourceReferences: [] }
+      const record = { workout_date: '2026-09-19', input_text: 'synthetic HTTP save', blocks: [{ block_type: 'STRENGTH',
+        segments: [{ rounds: null, events: [{ movement_name: 'Synthetic movement', performed: { reps: 3 } }] }] }] }
+      const result = await client.callTool({ name: 'create_workout', arguments: { requestId: randomUUID(), record,
+        provenance: { occurrence: field, fields: { input_text: field, workout_date: field, blocks: field, quantities: field } } } })
+      expect(result.isError, JSON.stringify(result)).toBe(false)
+      expect(result.structuredContent).toMatchObject({ activity: { state: 'saved', readback: 'verified_saved_revision' } })
+      expect((await sql.query('SELECT user_id, workout_date::text AS day FROM workouts')).rows).toEqual([{ user_id: owner, day: record.workout_date }])
+      const replay = await getWorkoutOutcomes(new Request(config.origin + '/api/ops/workout-save-outcomes', {
+        headers: { Authorization: 'Bearer ' + pilotToken },
+      }))
+      expect(replay.status).toBe(200)
+      expect(await replay.json()).toMatchObject({ next_cursor: '1', events: [{ environment: 'controlled', request_status: 'completed', outcome: 'verified' }] })
+    } finally {
+      await client.close()
+      await sql.close()
+      journal.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  }, 30_000)
+
   it('runs initialized/list/call through the authenticated stateless HTTP handler and refuses reuse after revocation', async () => {
     const fixture = provider(), jwt = token()
     const transport = new StreamableHTTPClientTransport(new URL(config.resource), {

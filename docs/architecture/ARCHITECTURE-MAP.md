@@ -1,5 +1,10 @@
 # SociusFit Architecture Map
 
+ADR-0058 defines the AI Ops Center source for authenticated MCP workout creates.
+SociusFit compares the frozen intent, receipt and immutable revisions locally.
+The proposed private journal exposes outcome and timing through a scoped replay
+reader. Live enrollment requires a separately approved schema and owner binding.
+
 ADR-0047 gives WHOOP two ingestion paths into the existing canonical tables.
 Daily and manual sync reconcile an overlapping, paginated range. A signed
 owner-only webhook reads the exact changed sleep or recovery from WHOOP.
