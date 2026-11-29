@@ -26,24 +26,28 @@ export function mcpOwnerClient(sql: PGlite, owner: string) {
       } catch (error: any) { return { data: null, error: { code: error.code, message: error.message } } }
     },
     from: (table: string) => {
-      let columns = '*'; const filters: Array<[string, unknown]> = []
+      let exactCount = false, columns = '*', signal: AbortSignal | undefined
+      const filters: Array<[string, unknown, 'eq' | 'in']> = []
       const query = {
-        select: (value: string) => { columns = value; return query },
-        eq: (key: string, value: unknown) => { filters.push([key, value]); return query },
+        select: (value: string, options?: { count?: string }) => { columns = value; exactCount = options?.count === 'exact'; return query },
+        eq: (key: string, value: unknown) => { filters.push([key, value, 'eq']); return query },
+        in: (key: string, values: unknown[]) => { filters.push([key, values, 'in']); return query },
+        abortSignal: (value: AbortSignal) => { signal = value; return query },
         maybeSingle: () => execute(true),
         then: (resolve: any, reject: any) => execute(false).then(resolve, reject),
       }
       async function execute(single: boolean) {
         try {
+          signal?.throwIfAborted()
           // PostgREST returns JSON numeric values, unlike the native NUMERIC text codec.
           // Translate only simple JSON-preserving PostgREST leaf aliases to SQL.
           const selection = columns.split(',').map(column => {
             const leaf = /^([a-z_]\w*):([a-z_]\w*)->([a-z_]\w*)$/i.exec(column)
             return leaf ? `${leaf[2]}->'${leaf[3]}' AS ${leaf[1]}` : column
           }).join(',')
-          const result = await sql.query<{ value: Record<string, unknown> }>(`SELECT to_jsonb(q) value FROM (SELECT ${selection} FROM public.${table} WHERE ${filters.map(([key], i) => `${key}=$${i + 1}`).join(' AND ')}) q`, filters.map(([, value]) => value))
+          const result = await sql.query<{ value: Record<string, unknown> }>(`SELECT to_jsonb(q) value FROM (SELECT ${selection} FROM public.${table} WHERE ${filters.map(([key, , operator], i) => operator === 'in' ? `${key}=ANY($${i + 1})` : `${key}=$${i + 1}`).join(' AND ')}) q`, filters.map(([, value]) => value))
           if (single && result.rows.length > 1) return { data: null, error: { code: 'PGRST116' } }
-          return { data: single ? result.rows[0]?.value ?? null : result.rows.map(row => row.value), error: null }
+          return { data: single ? result.rows[0]?.value ?? null : result.rows.map(row => row.value), error: null, count: exactCount ? result.rows.length : null }
         } catch (error: any) { return { data: null, error: { code: error.code, message: error.message } } }
       }
       return query

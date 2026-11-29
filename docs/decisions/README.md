@@ -74,3 +74,5 @@
 - [ADR-0054: Save today’s training session](ADR-0054-save-today-training-session.md) — proposed owner-scoped persistence of a validated draft for the current local day.
 
 - [ADR-0055: Routine production release authority](ADR-0055-routine-production-release-authority.md) — Codex-owned routine releases with protected merge, production verification, and an eligible fallback.
+
+- [ADR-0058 — Verify workout saves at the source](ADR-0058-workout-save-outcomes.md) — proposed single-owner outcome journal and replay boundary for AI Ops Center.

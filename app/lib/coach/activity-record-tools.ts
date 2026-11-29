@@ -1,8 +1,9 @@
-import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
-import { activityToolSchemas, canonicalActivityJson, validateActivityToolInput, type ActivityToolName } from './activity-record-contract'
+import { activityToolSchemas, validateActivityToolInput, type ActivityToolName } from './activity-record-contract'
+import { activityRequestFingerprint, activityRequestKey } from './activity-request-identity'
+import { startWorkoutSaveObservation } from './workout-save-observation'
 import { normalizeActivity } from '../capture/normalize'
 import { captureProvenance, type ActivityKind, type CaptureProvenance, type CaptureReceipt } from '../capture/contracts'
 import { CaptureError, freezeCapture, commitCaptureItem } from '../capture/service'
@@ -24,7 +25,6 @@ export const activityRecordTools = (Object.keys(activityToolSchemas) as Activity
 }))
 const workoutColumns = 'id,user_id,workout_date,input_text,blocks,primary_score,total_duration_min,tags,notes,rpe,parse_confidence,created_at,captured_at,capture_revision,capture_provenance,capture_input_method,execution_source,execution_status'
 const mealColumns = 'id,user_id,meal_timestamp,meal_timing,input_text,items,total_protein,total_carbs,total_fat,total_calories,needs_review,manual_override,reviewed_at,ai_confidence,entry_method,source_meal_id,created_at,updated_at,captured_at,capture_revision,capture_provenance,capture_input_method'
-const keyFor = (id: string) => `mcp-activity:${id.toLowerCase()}`
 
 type MealWriteStage = 'toolAuthorization' | 'ownerCheck' | 'requestLedger' | 'receiptLookup' | 'currentRecord' | 'freeze' | 'commit' | 'savedReadback' | 'finalize'
 type MeasureWriteStage = <T>(stage: MealWriteStage, run: () => PromiseLike<T>) => Promise<T>
@@ -50,12 +50,13 @@ function startMealWriteTiming(operation: 'create_meal' | 'amend_meal') {
   }
 }
 
-const fail = (code: string | undefined): never => {
-  if (code === '40001') throw new CoachingContextError(409, 'Activity changed; read its current revision before a new correction. This request made no correction.')
-  if (code === '42501' || code === 'PGRST116') throw new CoachingContextError(403, 'Activity is unavailable for this owner')
-  if (['22023', '23514', '22003', '22007', '22008'].includes(code ?? '')) throw new CoachingContextError(400, 'Invalid activity or requestId already used for different input')
-  throw new CoachingContextError(503, 'Write outcome is unconfirmed. Recover with get_activity_write_status and the original requestId; retry only the exact original command.')
+function activityError(code: string | undefined) {
+  if (code === '40001') return new CoachingContextError(409, 'Activity changed; read its current revision before a new correction. This request made no correction.')
+  if (code === '42501' || code === 'PGRST116') return new CoachingContextError(403, 'Activity is unavailable for this owner')
+  if (['22023', '23514', '22003', '22007', '22008'].includes(code ?? '')) return new CoachingContextError(400, 'Invalid activity or requestId already used for different input')
+  return new CoachingContextError(503, 'Write outcome is unconfirmed. Recover with get_activity_write_status and the original requestId; retry only the exact original command.')
 }
+const fail = (code: string | undefined): never => { throw activityError(code) }
 function assertOwner(row: unknown, owner: string): asserts row is Record<string, any> {
   if (!contextObject(row) || row.user_id !== owner) throw new CoachingContextError(503, 'Activity readback ownership mismatch')
 }
@@ -127,7 +128,7 @@ async function readback(db: SupabaseClient, owner: string, receipt: CaptureRecei
 }
 async function status(db: SupabaseClient, owner: string, id: string) {
   const { data: request, error } = await db.from('logging_requests').select('id,user_id,request_key,status')
-    .eq('user_id', owner).eq('request_key', keyFor(id)).maybeSingle()
+    .eq('user_id', owner).eq('request_key', activityRequestKey(id)).maybeSingle()
   if (error) fail(error.code)
   if (!request) return { state: 'unconfirmed', requestId: id, absenceProvesNoWrite: false }
   assertOwner(request, owner)
@@ -183,8 +184,8 @@ async function write(db: SupabaseClient, owner: string, name: ActivityToolName, 
   // For new meals, provenance requirements depend only on this command.
   let provenance = kind === 'meal' && create ? provenanceFor(kind, undefined, input.provenance, fields, true) : undefined
   // Keep the original wire command as the replay identity.
-  const fingerprint = createHash('sha256').update(canonicalActivityJson({ name, input })).digest('hex')
-  const ledger = await measure('requestLedger', () => rpc(db, 'begin_logging_request', { p_key: keyFor(input.requestId), p_fingerprint: fingerprint }))
+  const fingerprint = activityRequestFingerprint(name, input)
+  const ledger = await measure('requestLedger', () => rpc(db, 'begin_logging_request', { p_key: activityRequestKey(input.requestId), p_fingerprint: fingerprint }))
   assertOwner(ledger, owner)
   const recovered = await measure('receiptLookup', () => status(db, owner, input.requestId))
   if (recovered.state === 'saved') return recovered
@@ -270,6 +271,8 @@ async function write(db: SupabaseClient, owner: string, name: ActivityToolName, 
 
 export function createActivityRecordTool(authorize: AuthorizeContextRequest, policy: ContextToolPolicy, name: ActivityToolName) {
   return { async call(input: unknown) {
+    const startedAt = performance.now()
+    let observe: ReturnType<typeof startWorkoutSaveObservation>
     const timing = name === 'create_meal' || name === 'amend_meal' ? startMealWriteTiming(name) : undefined
     const measure = timing?.measure ?? withoutTiming
     let outcome: MealWriteOutcome = 'unconfirmed'
@@ -279,19 +282,20 @@ export function createActivityRecordTool(authorize: AuthorizeContextRequest, pol
       validateActivityToolInput(name, input)
       const identity = await measure('ownerCheck', () => db.auth.getUser())
       if (identity.error || identity.data.user?.id !== principal.subject) throw new CoachingContextError(401, 'Authenticated subject mismatch')
+      if (name === 'create_workout') observe = startWorkoutSaveObservation(db, principal.subject, input, startedAt)
       const result = name === 'get_activity_record' ? await currentReadback(db, principal.subject, input.kind, input.entityId)
         : name === 'get_activity_write_status' ? await status(db, principal.subject, input.requestId)
           : await write(db, principal.subject, name, input, measure)
       outcome = 'saved'
       return { structuredContent: { activity: result }, content: [{ type: 'text' as const, text: JSON.stringify({ activity: result }) }], isError: false }
     } catch (error) {
-      if (error instanceof CoachingContextError) {
-        if (error.status < 500) outcome = 'rejected'
-        throw error
-      }
-      return fail(contextObject(error) && typeof error.code === 'string' ? error.code : undefined)
+      const mapped = error instanceof CoachingContextError ? error
+        : activityError(contextObject(error) && typeof error.code === 'string' ? error.code : undefined)
+      if (mapped.status < 500) outcome = 'rejected'
+      throw mapped
     } finally {
       timing?.report(outcome)
+      if (observe) await observe(outcome === 'saved' ? 'completed' : outcome)
     }
   } }
 }
