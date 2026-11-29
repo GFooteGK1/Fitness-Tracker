@@ -6,7 +6,7 @@ export async function workoutOutcomeFixture() {
   const sql = await mcpActivityFixture()
   await sql.exec("SET TIME ZONE 'America/Chicago'")
   await sql.exec(sqlFile('supabase/migrations/20261128031405_personal_record_rep_maxes.sql'))
-  await sql.exec(sqlFile('docs/proposals/workout-save-outcomes/journal.sql'))
+  await sql.exec(sqlFile('supabase/migrations/20261129232122_workout_save_outcome_journal.sql'))
   return sql
 }
 
