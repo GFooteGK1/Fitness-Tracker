@@ -3,7 +3,8 @@ import { CoachingContextError, contextObject } from './coaching-context'
 import { COACHING_PROGRAMMING_GUIDE } from './coaching-programming-guide'
 
 const LEGACY_COACHING_REFERENCE_VERSION = 'external-coaching-0.1.0'
-export const COACHING_REFERENCE_VERSION = 'external-coaching-0.2.0'
+const PREVIOUS_COACHING_REFERENCE_VERSION = 'external-coaching-0.2.0'
+export const COACHING_REFERENCE_VERSION = 'external-coaching-0.3.0'
 export const COACHING_REFERENCE_MAX_DOMAINS = 4
 export const COACHING_REFERENCE_MAX_RESPONSE_BYTES = 32_768
 export const COACHING_REFERENCE_DOMAINS = ['assessment', 'strength', 'power', 'conditioning', 'recovery', 'isometrics'] as const
@@ -76,9 +77,9 @@ const legacyPublication = {
   } satisfies Record<Domain, string[]>,
 }
 
-const currentPublication = {
+const previousPublication = {
   ...legacyPublication,
-  version: COACHING_REFERENCE_VERSION,
+  version: PREVIOUS_COACHING_REFERENCE_VERSION,
   review: {
     ...legacyPublication.review,
     interfaceReviewedAt: '2026-11-23',
@@ -86,7 +87,7 @@ const currentPublication = {
   },
   provenance: [
     ...legacyPublication.provenance,
-    { sourcePath: 'app/lib/coach/coaching-programming-guide.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+    { sourcePath: 'app/lib/coach/coaching-programming-guide.ts', sourceVersion: PREVIOUS_COACHING_REFERENCE_VERSION,
       role: 'goal_driven_programming_and_review' },
   ],
   supersession: {
@@ -110,7 +111,34 @@ const currentPublication = {
   },
 }
 
-type Publication = typeof legacyPublication & { programmingGuide?: typeof COACHING_PROGRAMMING_GUIDE }
+const currentPublication = {
+  ...previousPublication,
+  version: COACHING_REFERENCE_VERSION,
+  review: {
+    ...previousPublication.review,
+    interfaceReviewedAt: '2026-12-01',
+    scope: 'Adds jump and sprint assessment protocol examples and cross-method interpretation. No new numerical training targets or prescriptions.',
+  },
+  provenance: [
+    ...previousPublication.provenance,
+    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+      role: 'comparable_jump_and_sprint_assessment' },
+  ],
+  programmingGuide: {
+    ...COACHING_PROGRAMMING_GUIDE,
+    steps: COACHING_PROGRAMMING_GUIDE.steps.map(step => step.id === 'assess_goals' ? {
+      ...step,
+      instructions: [
+        ...step.instructions,
+        'Vertical jump example: choose one variant (e.g., standing with arm swing). Keep the warm-up, surface, rest, and measurement method consistent. Record every attempt; if using best of three, compare only with the best of three under the same protocol.',
+        'Sprint example: record the observed distance or split, units, start method, timing device, and relevant test conditions. Label extrapolated finish times as estimates; never score them as measured finishes. A higher jump or faster bar speed is supporting context, not evidence of a faster sprint.',
+        'Keep results from changed or undocumented methods visible, but do not merge their trends or award a cross-method personal record without evidence of comparability. For a changed method, establish a new baseline or test the methods side by side to check agreement.',
+      ],
+    } : step),
+  },
+}
+
+type Publication = typeof legacyPublication & { programmingGuide?: typeof currentPublication.programmingGuide }
 type PublishedReference = { publication: Publication; contentHash: string }
 
 // Hash exact UTF-8 JSON.stringify bytes (in publication insertion order), not a
@@ -120,7 +148,7 @@ export function coachingReferenceHash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex')
 }
 const publications = new Map<string, PublishedReference>()
-for (const publication of [legacyPublication, currentPublication]) {
+for (const publication of [legacyPublication, previousPublication, currentPublication]) {
   publications.set(publication.version, { publication, contentHash: coachingReferenceHash(publication) })
 }
 
