@@ -267,7 +267,8 @@ describe('real owner GET → sync → token boundary (synthetic DB/crypto/provid
     if (mode === 'rotated-empty') vi.mocked(api.refreshAccessToken).mockResolvedValue({ accessToken:'',refreshToken:'',expiresAt:new Date(Date.parse(now)+3600000),scope:'' })
     const before = structuredClone(state.token)
     const response = await GET(request()); const body = await response.json()
-    expect(response.status).toBe(200) // Existing wrapper status is not successful ingestion.
+    expect(response.status).toBe(503)
+    expect(body.success).toBe(false)
     expect(body.results).toMatchObject({ total: 1, successful: 0, failed: 1 })
     expect(state.token).toEqual(before)
     expect(state.operations.some(op => op.op === 'delete')).toBe(false)
