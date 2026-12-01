@@ -211,6 +211,145 @@ it('shows the latest saved workout and meal in the same Activity projection used
   expect(invalid.fetch).not.toHaveBeenCalled()
 })
 
+it.each([
+  { day: '2026-02-22', primaryScore: '6:15', blockTime: undefined, finishTime: '6:15' },
+  { day: '2026-02-23', primaryScore: '6:15', blockTime: 377, finishTime: '6:17' },
+  { day: '2026-02-24', primaryScore: '6:85', blockTime: undefined, finishTime: undefined },
+  { day: '2026-02-25', primaryScore: '6:15', blockTime: undefined, finishTime: '6:15', estimated: true },
+])('shows ordered rounds and the eligible finish time for the saved workout on $day', async ({ day, primaryScore, blockTime, finishTime, estimated }) => {
+  const timedBlock = {
+    block_type: 'FOR_TIME', title: '4 rounds for time',
+    ...(blockTime === undefined ? {} : { block_score: { time_s: blockTime } }),
+    segments: [{ rounds: 4, events: [
+      { movement_name: 'BikeErg', performed: { distance: { value: 120, unit: 'm' } } },
+      { movement_name: 'Step-ups', performed: { reps: 6 } },
+    ] }],
+  }
+  const workoutProvenance = JSON.parse(provenance)
+  const estimateSource = { origin: 'model_estimated', reviewState: 'unreviewed' }
+  if (estimated) {
+    workoutProvenance.fields.quantities = estimateSource
+    workoutProvenance.fields.primary_score = estimateSource
+  }
+  await sql.query('INSERT INTO workouts(user_id,workout_date,input_text,blocks,primary_score,capture_provenance,created_at,updated_at,captured_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7)',
+    [owner, day, 'Synthetic timed workout', JSON.stringify([timedBlock]), primaryScore, JSON.stringify(workoutProvenance), `${day}T18:00:00Z`])
+
+  const { result } = await history(owner, { date: day, timezone: args.timezone }, { card: true })
+  expect(result.isError).not.toBe(true)
+  const suffix = estimated ? ' (estimated)' : ''
+  expect(result._meta?.activity).toMatchObject({ workouts: { status: 'available', entries: [{
+    workoutSummary: { format: '4 rounds for time' + suffix, movements: ['120 m on the BikeErg' + suffix, '6 Step-ups' + suffix],
+      ...(finishTime === undefined ? {} : { finishTime: finishTime + suffix }) },
+  }] } })
+  expect(result._meta?.activity).not.toHaveProperty('workouts.entries.0.session')
+  if (finishTime === undefined) expect(result._meta?.activity).not.toHaveProperty('workouts.entries.0.workoutSummary.finishTime')
+  const publicHistory = await history(owner, { ...args, startDate: day, endDate: day, domains: ['workouts'] })
+  expect(publicHistory.result.isError).not.toBe(true)
+  expect(publicHistory.result.structuredContent).not.toHaveProperty('history.workouts.occurrences.0.details.sessionBlocks')
+  expect(JSON.stringify(publicHistory.result.structuredContent)).not.toContain(primaryScore)
+})
+
+async function activityForSession(day: string, workoutBlocks: unknown[]) {
+  await sql.query('INSERT INTO workouts(user_id,workout_date,input_text,blocks,capture_provenance,created_at,updated_at,captured_at) VALUES ($1,$2,$3,$4,$5,$6,$6,$6)',
+    [owner, day, 'Synthetic training session', JSON.stringify(workoutBlocks), provenance, `${day}T18:00:00Z`])
+  const { result } = await history(owner, { date: day, timezone: args.timezone }, { card: true })
+  expect(result.isError).not.toBe(true)
+  return result._meta?.activity
+}
+
+it('leads with the saved priority and keeps complete session sections in block order', async () => {
+  const activity = await activityForSession('2026-02-26', [
+    { title: 'Warm-up', block_type: 'CARDIO', segments: [{ events: [{ movement_name: 'Easy spin', performed: { time_s: 180 } }] }] },
+    { title: 'Strength priority', block_type: 'STRENGTH', role: 'priority_adaptation',
+      movements: [{ name: 'DB press', sets: 3, reps: 5, load: 95, unit: 'lb' }] },
+    { title: 'Conditioning', block_type: 'CARDIO', segments: [{ events: [{ movement_name: 'Run', performed: { distance: { value: 400, unit: 'm' } } }] }] },
+    { title: 'Accessory work', block_type: 'STRENGTH', role: 'assistance_and_capacity',
+      movements: [{ name: 'Band pulls', sets: 2, reps: 12 }] },
+    { title: 'Cool-down', block_type: 'CARDIO', role: 'downshift', movements: [{ name: 'Easy walk' }] },
+  ])
+
+  expect(activity).toMatchObject({ workouts: { entries: [{ session: {
+    focus: { label: 'Strength priority', details: [expect.stringContaining('DB press')] },
+    sections: [
+      { label: 'Warm-up', details: [expect.stringMatching(/Easy spin.*180 s/)] },
+      { label: 'Strength priority', details: [expect.stringContaining('DB press')] },
+      { label: 'Conditioning', details: [expect.stringMatching(/Run.*400 m/)] },
+      { label: 'Accessory work', details: [expect.stringContaining('Band pulls')] },
+      { label: 'Cool-down', details: [expect.stringContaining('Easy walk')] },
+    ],
+    detailsIncomplete: false,
+  } }] } })
+})
+
+it('shows a neutral session overview when two saved blocks could be the focus', async () => {
+  const activity = await activityForSession('2026-02-27', [
+    { title: 'Technique', block_type: 'STRENGTH', movements: [{ name: 'Push press', sets: 2, reps: 5 }] },
+    { title: 'Main Avenue drill', block_type: 'CARDIO', segments: [{ events: [{ movement_name: 'Row', performed: { time_s: 300 } }] }] },
+  ])
+
+  expect(activity).toMatchObject({ workouts: { entries: [{ session: {
+    focus: { label: 'Session overview' },
+    sections: [{ label: 'Technique' }, { label: 'Main Avenue drill' }],
+    detailsIncomplete: false,
+  } }] } })
+})
+
+it('shows the retained focus and marks an incomplete full session', async () => {
+  const activity = await activityForSession('2026-02-21', [
+    { title: 'Main lift', block_type: 'STRENGTH', movements: [{ name: 'Front squat', sets: 3, reps: 4 }] },
+    { title: 'Accessory log', legacyText: 'No supported movement details' },
+  ])
+
+  expect(activity).toMatchObject({ workouts: { status: 'partial', entries: [{ session: {
+    focus: { label: 'Main lift', details: [expect.stringContaining('Front squat')] },
+    sections: [{ label: 'Main lift' }],
+    detailsIncomplete: true,
+  } }] } })
+})
+
+it('includes sets beyond the compact row limit in the full session', async () => {
+  const sets = Array.from({ length: 7 }, (_, index) => ({ reps: 3, load: { value: 119 + index, unit: 'lb' } }))
+  const activity = await activityForSession('2026-02-17', [
+    { title: 'Squat work', block_type: 'STRENGTH',
+      segments: [{ events: [{ movement_name: 'Squat', performed: { set_details: sets } }] }] },
+  ])
+
+  expect(activity).toMatchObject({ workouts: { entries: [{ session: {
+    sections: [{ label: 'Squat work', details: expect.arrayContaining(['Set 7 · 3 reps at 125 lb']) }],
+    detailsIncomplete: false,
+  } }] } })
+})
+
+it('preserves grouped sets, the detailed set alias, recorded rounds, subreps and legacy weight in Activity', async () => {
+  const activity = await activityForSession('2026-02-16', [
+    { title: 'Main lift', block_type: 'STRENGTH', segments: [{ rounds: 4, events: [
+      { movement_name: 'Grouped lift', performed: { set_details: [
+        { sets: 2, reps: 6, load: { value: 15, unit: 'lb' } }, { reps: 5, weight: '20 lb' },
+      ] } },
+      { movement_name: 'Single lift', performed: {
+        sets: [{ sets: 1 }], set_details: [{ reps_per_leg: 8, load: { value: 20, unit: 'kg' } }],
+      } },
+      { movement_name: 'Alternating drill', performed: { reps: 4, subreps: { value: 8, unit: 'alternating' } } },
+    ] }] },
+    { title: 'Secondary work', movements: [{ name: 'Cable lift', sets: 3, reps: 5, weight: '80 lb' }] },
+  ])
+  expect(activity).toMatchObject({ workouts: { status: 'available', entries: [{ session: {
+    focus: { details: [
+      'Grouped lift · 3 saved sets · 4 recorded rounds',
+      'Single lift · 1 saved set · 4 recorded rounds',
+      'Alternating drill · 4 reps recorded · 8 subreps (alternating) · 4 recorded rounds',
+    ] },
+    sections: [
+      { details: [
+        'Grouped lift · 4 recorded rounds', 'Sets 1–2 · 6 reps at 15 lb', 'Set 3 · 5 reps at 20 lb',
+        'Single lift · 4 recorded rounds', 'Set 1 · 8 reps per leg at 20 kg',
+        'Alternating drill · 4 reps recorded · 8 subreps (alternating) · 4 recorded rounds',
+      ] },
+      { details: ['Cable lift · 3 sets · 5 reps recorded · 80 lb'] },
+    ], detailsIncomplete: false,
+  } }] } })
+})
+
 it('saves and corrects real records through MCP, then recalls both latest revisions by date in a fresh session', async () => {
   const day = '2026-10-20'
   const nutritionOptions = { nutrition: true, readAt: '2026-10-21T04:50:00Z' }

@@ -70,9 +70,43 @@ const unavailable = (limit: number) => ({
   status: 'unavailable' as const, ...returnedCoverage(null, 0, limit), occurrences: [],
 })
 
+function workoutBlocks(source: unknown): unknown[] {
+  return Array.isArray(source) ? source : contextObject(source) && Array.isArray(source.blocks) ? source.blocks : []
+}
+
+function sessionBlocks(source: unknown) {
+  const root = Array.isArray(source) ? 'blocks' : 'blocks.blocks'
+  const roleLabels = {
+    specific_preparation: 'Warm-up', priority_adaptation: 'Main work', secondary_adaptation: 'Secondary work',
+    assistance_and_capacity: 'Accessories', conditioning: 'Conditioning', downshift: 'Cool-down',
+    warmup: 'Warm-up', warm_up: 'Warm-up', main: 'Main work', main_work: 'Main work', primary: 'Main work', accessory: 'Accessories',
+    cooldown: 'Cool-down', cool_down: 'Cool-down',
+  } as const
+  const titleLabels = [
+    [/^warm[ _-]*up\b/i, 'Warm-up'],
+    [/^(?:main|priority)(?:$|\s*[:·—-]|[ _-]+(?:work|lift|set|event|block)\b)/i, 'Main work'],
+    [/^secondary\b/i, 'Secondary work'],
+    [/^(?:accessor(?:y|ies)|assistance)\b/i, 'Accessories'],
+    [/^cool[ _-]*down\b/i, 'Cool-down'],
+  ] as const
+  const blockLabels = { STRENGTH: 'Strength', CARDIO: 'Cardio', FOR_TIME: 'For time', AMRAP: 'AMRAP', EMOM: 'EMOM' } as const
+  return workoutBlocks(source).map((value, index) => {
+    const block = contextObject(value) ? value : {}
+    const title = typeof block.title === 'string' ? block.title.trim().slice(0, 100) : ''
+    const role = typeof block.role === 'string' ? block.role.trim().toLowerCase().replace(/[ -]+/g, '_') : ''
+    const type = typeof block.block_type === 'string' ? block.block_type.trim().toUpperCase() : ''
+    const named = Object.hasOwn(roleLabels, role) ? roleLabels[role as keyof typeof roleLabels]
+      : titleLabels.find(([pattern]) => pattern.test(title) || pattern.test(type))?.[1]
+    const label = title || named || (Object.hasOwn(blockLabels, type) ? blockLabels[type as keyof typeof blockLabels] : 'Workout block')
+    const segmentSizes = Array.isArray(block.segments) ? block.segments.map(segment =>
+      contextObject(segment) && Array.isArray(segment.events) ? segment.events.length : 0) : []
+    return { path: `${root}[${index}]`, label, phase: named, segmentSizes }
+  })
+}
+
 function withinWorkoutBudget(source: unknown) {
   if (JSON.stringify(source ?? null).length > WORKOUT_SOURCE_LIMIT) return false
-  const blocks = Array.isArray(source) ? source : contextObject(source) && Array.isArray(source.blocks) ? source.blocks : []
+  const blocks = workoutBlocks(source)
   const length = (value: unknown) => Array.isArray(value) ? value.length : 0
   let entries = blocks.length
   for (const block of blocks) {
@@ -122,10 +156,14 @@ async function readWorkoutTimes(db: SupabaseClient, owner: string, rows: History
   }
 }
 
-async function readWorkouts(db: SupabaseClient, owner: string, window: Window, readAt: string) {
+async function readWorkouts(db: SupabaseClient, owner: string, window: Window, readAt: string, includeWorkoutSummary: boolean) {
   try {
-    const { data, error, count } = await db.from('workouts')
-      .select('id,user_id,workout_date,blocks,rpe,created_at,updated_at,execution_source,execution_status,execution_revision,capture_revision,capture_provenance,capture_input_method,captured_at', { count: 'exact' })
+    const columns = 'id,user_id,workout_date,blocks,rpe,created_at,updated_at,execution_source,execution_status,execution_revision,capture_revision,capture_provenance,capture_input_method,captured_at'
+    const workouts = db.from('workouts')
+    const query = includeWorkoutSummary
+      ? workouts.select(`${columns},primary_score` as const, { count: 'exact' })
+      : workouts.select(columns, { count: 'exact' })
+    const { data, error, count } = await query
       .eq('user_id', owner).gte('workout_date', window.startDate).lte('workout_date', window.endDate)
       .order('workout_date', { ascending: true }).order('id', { ascending: true }).limit(WORKOUT_LIMIT)
     if (error || !Array.isArray(data) || data.length > WORKOUT_LIMIT || data.some(row => !isOwnedOccurrence(row, owner)
@@ -134,7 +172,7 @@ async function readWorkouts(db: SupabaseClient, owner: string, window: Window, r
       return unavailable(WORKOUT_LIMIT)
     }
     const coverage = returnedCoverage(count, data.length, WORKOUT_LIMIT)
-    const rows: HistoryWorkoutRow[] = data
+    const rows: Array<HistoryWorkoutRow & { primary_score?: unknown }> = data
     const { times, available: timingAvailable } = await readWorkoutTimes(db, owner, rows, readAt)
     const oversized = new Set(rows.filter(row => !withinWorkoutBudget(row.blocks)).map(row => row.id))
     const projection = buildExternalPerformedWorkContext({
@@ -152,6 +190,10 @@ async function readWorkouts(db: SupabaseClient, owner: string, window: Window, r
       const omitted = projection.coverage.omitted.filter(belongsToWorkout)
       const detailStatus = !records.length && !nestedSetContexts.length ? 'unavailable'
         : issues.length || omitted.length || projection.coverage.additionalOmissions ? 'partial' : 'available'
+      const singleBlock = includeWorkoutSummary && detailStatus === 'available' && workoutBlocks(row.blocks).length === 1
+        ? { primaryScore: typeof row.primary_score === 'string' && row.primary_score.length <= 500 ? row.primary_score : null,
+          scoreSource: historyFieldProvenance(row.capture_provenance, 'primary_score') }
+        : undefined
       return {
         id: row.id, revision: knownRevision(row.capture_revision), eventDate: row.workout_date,
         eventAt: timing?.event_precision === 'timestamp' ? timing.event_at : row.workout_date,
@@ -159,7 +201,8 @@ async function readWorkouts(db: SupabaseClient, owner: string, window: Window, r
         eventSource: timing ? 'saved_revision' : 'canonical_workout_date',
         source: { ...historyOccurrenceProvenance(row.capture_provenance), inputMethod: row.capture_input_method ?? null,
           capturedAt: row.captured_at ?? row.created_at, executionSource: row.execution_source ?? null, executionStatus: row.execution_status ?? null },
-        details: { status: detailStatus, records, blockContexts, nestedSetContexts,
+        details: { status: detailStatus, records, blockContexts, nestedSetContexts, ...(singleBlock && { singleBlock }),
+          ...(includeWorkoutSummary && !oversized.has(row.id) && { sessionBlocks: sessionBlocks(row.blocks) }),
           issueCount: issues.length, issues: issues.slice(0, WORKOUT_NOTICE_LIMIT),
           omissionCount: omitted.length, omitted: omitted.slice(0, WORKOUT_NOTICE_LIMIT) },
       }
@@ -243,7 +286,9 @@ async function readTargets(db: SupabaseClient, owner: string) {
 }
 
 export function createActivityHistoryTool(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
-  return { async call(input: unknown) {
+  // Internal callers can request the workout score for Activity. The public MCP
+  // descriptor and handler still take only the dated history input.
+  return { async call(input: unknown, { includeWorkoutSummary = false } = {}) {
     const { principal, db } = await authorize()
     assertVerifiedContextPrincipal(principal, policy)
     const { window, requested } = parseRequest(input)
@@ -252,7 +297,7 @@ export function createActivityHistoryTool(authorize: AuthorizeContextRequest, po
     const owner = principal.subject
     const readAt = new Date().toISOString()
     const [workouts, meals, targets] = await Promise.all([
-      requested.includes('workouts') ? readWorkouts(db, owner, window, readAt) : { status: 'not_requested' },
+      requested.includes('workouts') ? readWorkouts(db, owner, window, readAt, includeWorkoutSummary) : { status: 'not_requested' },
       requested.includes('meals') ? readMeals(db, owner, window) : { status: 'not_requested' },
       requested.includes('targets') ? readTargets(db, owner) : { status: 'not_requested' },
     ])

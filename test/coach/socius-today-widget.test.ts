@@ -202,7 +202,14 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
     } else if (request.params?.name === 'show_socius_activity') {
       const selected = request.params.arguments as { date: string; timezone: string }
       const entries = selected.date === '2026-11-07'
-        ? [{ label: 'Saved workout', revision: 2, details: ['Dumbbell row · 3 sets'] }]
+        ? [{ label: 'Saved workout', revision: 2, details: ['Dumbbell row · 3 sets'], session: {
+          focus: { label: 'Main work', details: ['Dumbbell row · 3 sets'] },
+          sections: [
+            { label: 'Preparation', details: ['Easy spin'] },
+            { label: 'Main work', details: ['Dumbbell row · 3 sets'] },
+          ],
+          detailsIncomplete: false,
+        } }]
         : selected.date === (options.lastWorkoutDate ?? lastWorkout.date)
           ? [{ label: 'Saved workout', revision: 1, details: ['Front squat · 3 sets'] }] : []
       result = { _meta: { activity: {
@@ -1108,6 +1115,11 @@ describe('SociusFit dashboard', () => {
     await vi.waitFor(() => expect(element('activity-workouts').textContent).toContain('Dumbbell row · 3 sets'))
     expect(element('activity-card-date').getAttribute('datetime')).toBe('2026-11-07')
     expect(element('activity-workouts').textContent).toContain('Revised')
+    const disclosure = element('activity-workouts').querySelector('details')
+    expect(disclosure?.open).toBe(false)
+    expect(disclosure?.querySelector('summary')?.textContent).toBe('Full session')
+    expect(disclosure?.querySelectorAll('h4')).toHaveLength(2)
+    expect(disclosure?.textContent).toContain('Easy spin')
     expect(widget.getElementById('activity-meals')).toBeNull()
 
     workoutDate.value = '2026-11-21'
