@@ -6,7 +6,7 @@ import { isWhoopTimingOwner } from '@/app/lib/whoop/timing-owner';
 /**
  * WHOOP Sync All Users Route
  *
- * Vercel Cron GET runs daily at 10:30 UTC for the fixed owner pilot.
+ * Vercel Schedules sends an hourly GET for the fixed owner pilot.
  * Existing POST continues to process all connected users.
  *
  * POST /api/whoop/sync-all
@@ -113,8 +113,9 @@ async function syncConnectedUsers(request: NextRequest, ownerOnly: boolean) {
     console.log('[WHOOP Sync All] Sync completed:', results);
 
     // 4. Return summary
+    const ownerSyncFailed = ownerOnly && results.failed > 0;
     return NextResponse.json({
-      success: true,
+      success: !ownerSyncFailed,
       message: 'Sync completed',
       results: {
         total: results.total,
@@ -122,7 +123,7 @@ async function syncConnectedUsers(request: NextRequest, ownerOnly: boolean) {
         failed: results.failed,
         errors: results.errors.length > 0 ? results.errors : undefined,
       },
-    });
+    }, { status: ownerSyncFailed ? 503 : 200 });
 
   } catch (error) {
     console.error('[WHOOP Sync All] Unexpected error:', error);
