@@ -16,8 +16,8 @@ describe('versioned external coaching publication', () => {
     const result = readCoachingReference({})
     expect(result.selectedDomains).toEqual([])
     expect(result.reference.domains).toEqual({})
-    expect(result.version).toBe('external-coaching-0.2.0')
-    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-11-23', inheritedEvidenceReviewDate: '2026-10-17' })
+    expect(result.version).toBe('external-coaching-0.3.0')
+    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-01', inheritedEvidenceReviewDate: '2026-10-17' })
     expect(result.reference.provenance.map(source => source.sourcePath)).toContain('docs/decisions/ADR-0039-chosen-llm-and-durable-context.md')
     expect(result.reference.supersession.scope).toBe('external_chosen_llm_interface_only')
     expect(result.reference.supersession.replacement).toContain('selected LLM authors programming')
@@ -40,6 +40,23 @@ describe('versioned external coaching publication', () => {
         sources: expect.arrayContaining([expect.objectContaining({ title: expect.any(String), url: expect.stringMatching(/^https:\/\//), scope: expect.any(String) })]),
       },
     })
+  })
+
+  it('keeps the 0.2 publication immutable and isolates the new assessment guidance', () => {
+    const previous = readCoachingReference({ version: 'external-coaching-0.2.0' })
+    const current = readCoachingReference({})
+    expect(previous.contentHash).toBe('3f76a97db3682acd0be002ff23c7fca6ca0c430ef63af1f4584f3c26974c7146')
+    expect(hash(previous.reference)).toBe(previous.selectedContentHash)
+    expect(current.contentHash).not.toBe(previous.contentHash)
+    const priorSteps = previous.reference.programmingGuide?.steps
+    const currentSteps = current.reference.programmingGuide?.steps
+    expect(currentSteps?.slice(1)).toEqual(priorSteps?.slice(1))
+    const assessment = currentSteps?.find(step => step.id === 'assess_goals')?.instructions.join(' ')
+    expect(assessment).toContain('best of three under the same protocol')
+    expect(assessment).toContain('never score them as measured finishes')
+    expect(assessment).toContain('do not merge their trends or award a cross-method personal record')
+    expect(assessment).toContain('establish a new baseline or test the methods side by side')
+    expect(priorSteps?.[0].instructions.join(' ')).not.toContain('cross-method personal record')
   })
 
   it('preserves the previously published body and hashes for explicit legacy reads', () => {
