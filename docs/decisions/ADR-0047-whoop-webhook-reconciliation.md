@@ -1,13 +1,13 @@
 # ADR-0047 - WHOOP webhooks and reconciliation
 
-- **Status:** Accepted. The production webhook is enabled. Live verification of the linked Day Strain update is pending.
+- **Status:** Accepted. The production webhook is enabled. The hourly schedule requires hosted verification.
 - **Date:** 2026-11-21
 - **Tracking:** Fitness-Tracker-9on, Fitness-Tracker-9on.1
 - **Related:** [Owner timing](ADR-0040-owner-pilot-whoop-timing.md), [Owner cron](ADR-0041-owner-authenticated-whoop-cron-get.md), [WHOOP webhooks](https://developer.whoop.com/docs/developing/webhooks/), [WHOOP API](https://developer.whoop.com/api/)
 
 ## Decision
 
-The existing daily cron and manual sync reconcile every page in a fixed query
+Scheduled and manual sync reconcile every page in a fixed query
 range. The range starts at whichever comes first, the last successful
 query boundary or 72 hours before this query. A missing or unusable boundary
 starts a seven-day lookback. Only a completed batch advances that boundary.
@@ -24,7 +24,7 @@ the same cycle and saves its Day Strain if WHOOP has scored it. The reads share
 one provider deadline. An unscorable cycle leaves strain to reconciliation.
 A pending score or a failed fetch or write lets WHOOP retry. If the cycle
 fails after recovery is saved, that recovery remains available. Repeated
-deliveries can still make WHOOP requests. No webhook updates the daily batch
+deliveries can still make WHOOP requests. No webhook updates the scheduled batch
 timestamp.
 
 Postgres compares provider timestamps under the row lock. Once the owner
@@ -46,10 +46,15 @@ can use Sync Now in the SociusFit profile.
 
 ## Alternatives and limits
 
-- A more frequent poll still needs overlap and cannot run more than daily on
-  the current Vercel Hobby plan. Daily reconciliation remains useful for missed
-  events and strain changes made after the recovery update. WHOOP sends no
-  dedicated cycle update event.
+- WHOOP sends no dedicated cycle update event. The former daily Vercel Cron
+  left missed events and later strain changes waiting for the next day.
+  [Vercel Schedules](https://vercel.com/docs/schedules/migrate-from-cron-jobs)
+  replaces that cron with one hourly GET at minute 30 UTC. The existing
+  authenticated owner-only route reuses the same overlapping fetch and version
+  guards. Vercel Hobby can start each run up to 15 minutes after its scheduled
+  time. When an owner import fails, the route returns 503 so schedule history
+  can distinguish it from a completed import. The webhooks still provide a
+  faster path for sleep and recovery.
 - A durable queue could acknowledge early and coalesce duplicate requests.
   Synchronous handling keeps one owner on the current stack and uses WHOOP
   retries. Check actual delivery latency and failures before adding a worker.
@@ -78,6 +83,12 @@ can use Sync Now in the SociusFit profile.
    Record provider update and ingestion times,
    check retry behavior, and verify Today on the athlete's client.
 4. Disable webhook delivery by removing its WHOOP registration or either
-   receiver identity setting. The daily poll and stored records remain available.
+   receiver identity setting. Scheduled reconciliation and stored records remain available.
    Retain the version guard with the reconciliation change. If reverting
    the guard is required, review that rollback after disabling the receiver.
+5. For the hourly schedule, confirm the production schedule uses GET, the old
+   cron is gone, and successive ordinary runs report a successful owner
+   import. Compare provider update and ingestion times for an intraday cycle
+   change and confirm Today reads the new value. An HTTP 200 or unchanged value
+   alone does not establish freshness. To restore the previous cadence, revert
+   the schedule configuration and verify that only the daily cron is active.

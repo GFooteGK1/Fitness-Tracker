@@ -11,6 +11,7 @@ import { createServiceRoleClient } from '@/app/lib/auth/supabase-server'
 import { incrementalSync, incrementalOwnerCronSync } from '@/app/lib/whoop/sync-service'
 import { GET, POST } from '@/app/api/whoop/sync-all/route'
 import { POST as baselinePOST } from '../fixtures/whoop-sync-all-pre-get'
+import vercelConfig from '../../vercel.json'
 
 function setup(rows: unknown = [{ user_id: otherA }, { user_id: owner }, { user_id: otherB }], lookupError: unknown = null) {
   const select = vi.fn().mockResolvedValue({ data: rows, error: lookupError })
@@ -35,6 +36,15 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks() })
 
 describe('authenticated fixed-owner GET', () => {
+  it('schedules hourly reconciliation on the existing owner-only GET route', () => {
+    expect(vercelConfig.schedules['whoop-owner-reconciliation']).toEqual({
+      path: '/api/whoop/sync-all',
+      requestMethod: 'GET',
+      schedule: '30 * * * *',
+    })
+    expect(vercelConfig).not.toHaveProperty('crons')
+  })
+
   it.each([undefined,'','Bearer','Bearer ','Bearer wrong','Basic synthetic-secret','bearer synthetic-secret','Bearer synthetic-secret extra'])('rejects unauthorized header before all privileged work: %s', async header => {
     const { from,select } = setup()
     vi.mocked(createServiceRoleClient).mockImplementation(() => { throw new Error('forbidden client construction') })
@@ -82,7 +92,11 @@ describe('authenticated fixed-owner GET', () => {
     const {client}=setup()
     if(kind==='throw')vi.mocked(incrementalOwnerCronSync).mockRejectedValue(new Error('synthetic sync failure'))
     else vi.mocked(incrementalOwnerCronSync).mockResolvedValue({success:false,recordsSynced:{recovery:0,sleep:0,cycles:0,workouts:0},errors:['synthetic sync failure']})
-    const body=await (await GET(request('GET'))).json()
+    const response = await GET(request('GET'))
+    expect(response.status).toBe(503)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    const body = await response.json()
+    expect(body.success).toBe(false)
     expect(body.results.total).toBe(1);expect(body.results.successful).toBe(0);expect(body.results.failed).toBe(1)
     expect(body.results.errors).toHaveLength(1);expect(incrementalOwnerCronSync).toHaveBeenCalledExactlyOnceWith(owner,client)
     expect(JSON.stringify(body)).not.toContain(otherA)
