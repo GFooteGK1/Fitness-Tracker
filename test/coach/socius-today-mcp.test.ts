@@ -144,7 +144,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     try {
       expect(client.getServerCapabilities()?.resources).toBeUndefined()
       expect((await client.listTools()).tools.map(tool => tool.name)).toEqual([
-        'get_coaching_context', 'get_coaching_reference', 'get_activity_history', 'get_activity_record', 'get_activity_write_status',
+        'get_coaching_context', 'get_coaching_reference', 'get_activity_history', 'get_monthly_training_review', 'get_activity_record', 'get_activity_write_status',
       ])
       await expect(client.callTool(today({ tzOffset: 360, user_id: pilot }))).rejects.toMatchObject({ code: -32602 })
       await expect(client.callTool(today({ tzOffset: 360, checkIn: typical }))).rejects.toMatchObject({ code: -32602 })
