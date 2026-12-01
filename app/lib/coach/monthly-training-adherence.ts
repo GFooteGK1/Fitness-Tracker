@@ -1,0 +1,304 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { formatUTCAsLocalDateInZone, formatUTCAsLocalDateWithOffset, getZonedDateWindow } from '../timezone-utils'
+import { contextObject } from './coaching-context'
+import { decodeCoachWeeklyIntent } from './rolling-weekly-api'
+import { stableStringify } from './rolling-weekly-contracts'
+
+const DAY_MS = 86_400_000
+const PLAN_LIMIT = 512
+const SLOT_LIMIT = 512
+type Row = Record<string, unknown>
+type OwnedRow = Row & { user_id: string; id: string }
+type Source = { data: unknown; error: unknown; count: number | null }
+type Plan = {
+  id: string
+  programId: string
+  acceptedAt: number
+  effectiveFrom: string
+  windowStart: string | null
+  windowEnd: string | null
+}
+type Slot = {
+  id: string
+  date: string | null
+  state: 'planned' | 'skipped' | 'completed'
+  workoutId: string | null
+  carriedExecution: boolean
+  changedAfterRead: boolean
+  legacySchedule: boolean
+  hasReports: boolean
+  index: number
+  prescription: unknown
+}
+
+function counts() {
+  return {
+    acceptedPlanDays: 0,
+    observedDaysWithoutVerifiedSchedule: 0,
+    scheduledThroughDate: 0,
+    savedLegacySessionsThroughDate: 0,
+    upcoming: 0,
+    completedLinked: 0,
+    completedLate: 0,
+    completedCarriedForward: 0,
+    completedOutsideMonth: 0,
+    completedAfterObservationDate: 0,
+    skipped: 0,
+    noLinkedRecord: 0,
+    unfinalizedEvidence: 0,
+    openToday: 0,
+    unverifiedCompletion: 0,
+  }
+}
+
+type Counts = ReturnType<typeof counts>
+type WeekCounts = Counts & { startsOn: string; endsOn: string }
+
+export type MonthlyTrainingAdherence = {
+  status: 'available' | 'partial' | 'unavailable' | 'no_accepted_plan'
+  totals: Counts | null
+  followThrough: {
+    linkedCompletions: number
+    sessionsDueForReview: number
+    recordedCompletionRatio: number | null
+  } | null
+  weeks: WeekCounts[]
+  gaps: string[]
+}
+
+async function ownedRows(query: PromiseLike<Source>, owner: string): Promise<OwnedRow[] | null> {
+  try {
+    const result = await query
+    if (result.error || !Array.isArray(result.data) || result.count !== result.data.length
+      || result.data.some(row => !contextObject(row) || row.user_id !== owner || typeof row.id !== 'string' || !row.id)) return null
+    return result.data as OwnedRow[]
+  } catch {
+    return null
+  }
+}
+
+function dateKey(instant: number) {
+  return formatUTCAsLocalDateWithOffset(new Date(instant).toISOString(), 0).padStart(10, '0')
+}
+
+function timestampAfterRead(value: unknown, cutoff: number | null) {
+  if (cutoff === null || value === null || value === undefined) return false
+  const timestamp = typeof value === 'string' ? Date.parse(value) : NaN
+  return !Number.isFinite(timestamp) || timestamp > cutoff
+}
+
+function readPlan(row: OwnedRow, timezone: string): Plan | null {
+  const acceptedAt = typeof row.accepted_at === 'string' ? Date.parse(row.accepted_at) : NaN
+  if (typeof row.program_id !== 'string' || !row.program_id || !Number.isFinite(acceptedAt)
+    || (row.status !== 'accepted' && row.status !== 'superseded')) return null
+  const acceptedOn = formatUTCAsLocalDateInZone(new Date(acceptedAt).toISOString(), timezone)
+  if (row.plan_mode === 'legacy_eight_week' && row.window_start === null && row.window_end === null) {
+    return { id: row.id, programId: row.program_id, acceptedAt, effectiveFrom: acceptedOn, windowStart: null, windowEnd: null }
+  }
+  if (row.plan_mode !== 'rolling_weekly' || typeof row.window_start !== 'string' || typeof row.window_end !== 'string') return null
+  const start = Date.parse(row.window_start)
+  const end = Date.parse(row.window_end)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || dateKey(start) !== row.window_start || dateKey(end) !== row.window_end
+    || new Date(start).getUTCDay() !== 1 || end - start !== 6 * DAY_MS) return null
+  return { id: row.id, programId: row.program_id, acceptedAt, effectiveFrom: acceptedOn > row.window_start ? acceptedOn : row.window_start,
+    windowStart: row.window_start, windowEnd: row.window_end }
+}
+
+function readSlots(plan: Plan, rows: OwnedRow[], manifest: OwnedRow | undefined, cutoff: number | null): Slot[] | null {
+  if (!manifest) return null
+  const slots: Slot[] = []
+  const ids = new Set<string>()
+  for (const row of rows) {
+    const date = row.scheduled_date
+    if (row.program_id !== plan.programId || typeof row.execution_plan_version_id !== 'string' || !row.execution_plan_version_id
+      || ids.has(row.id) || typeof row.session_index !== 'number'
+      || !Number.isSafeInteger(row.session_index) || row.session_index < 1 || typeof row.has_reports !== 'boolean'
+      || (date !== null && (typeof date !== 'string' || !Number.isFinite(Date.parse(date)) || dateKey(Date.parse(date)) !== date))
+      || (plan.windowStart !== null && (date === null || date < plan.windowStart || date > plan.windowEnd!))
+      || (row.status !== 'planned' && row.status !== 'skipped' && row.status !== 'completed')
+      || (row.completed_workout_id !== null && typeof row.completed_workout_id !== 'string')
+      || (row.status !== 'completed' && row.completed_workout_id !== null)) return null
+    ids.add(row.id)
+    slots.push({ id: row.id, date, state: row.status, workoutId: row.completed_workout_id,
+      carriedExecution: row.execution_plan_version_id !== plan.id,
+      changedAfterRead: timestampAfterRead(row.updated_at, cutoff),
+      legacySchedule: plan.windowStart === null,
+      hasReports: row.has_reports, index: row.session_index, prescription: row.prescription })
+  }
+  if (!slots.length) return null
+  if (plan.windowStart === null) return slots
+  try {
+    const decoded = decodeCoachWeeklyIntent(manifest.intent)
+    if (!decoded || decoded.plan.windowStart !== plan.windowStart || decoded.plan.windowEnd !== plan.windowEnd
+      || decoded.plan.scheduledSessions.length !== slots.length) return null
+    slots.sort((a, b) => a.index - b.index)
+    return decoded.plan.scheduledSessions.every((expected, index) => slots[index].index === index + 1
+      && slots[index].date === expected.scheduledDate
+      && stableStringify(slots[index].prescription) === stableStringify(expected.prescription)) ? slots : null
+  } catch {
+    return null
+  }
+}
+
+function unavailable(gap: string): MonthlyTrainingAdherence {
+  return { status: 'unavailable', totals: null, followThrough: null, weeks: [], gaps: [gap] }
+}
+
+/** Current saved records describing dated sessions in the accepted historical schedule. */
+export async function readMonthlyTrainingAdherence(database: SupabaseClient, userId: string,
+  startDate: string, endDate: string, observedThroughDate: string, timezone = 'UTC',
+  today?: string, readAt?: string): Promise<MonthlyTrainingAdherence> {
+  const window = getZonedDateWindow(startDate, endDate, timezone, 31)
+  const observation = getZonedDateWindow(startDate, observedThroughDate, timezone, 31)
+  const cutoff = readAt === undefined ? null : Date.parse(readAt)
+  if (observedThroughDate > endDate) throw new RangeError('Observation date is outside the review window')
+  if (cutoff !== null && !Number.isFinite(cutoff)) throw new RangeError('Review read time is invalid')
+  const planQuery = database.from('training_plan_versions')
+    .select('id,user_id,program_id,status,accepted_at,plan_mode,window_start,window_end', { count: 'exact' })
+    .eq('user_id', userId).in('status', ['accepted', 'superseded']).lt('accepted_at', observation.endUtcExclusive)
+  if (readAt) planQuery.lte('accepted_at', readAt)
+  const planRows = await ownedRows(planQuery.order('accepted_at', { ascending: true })
+    .order('id', { ascending: true }).limit(PLAN_LIMIT), userId)
+  if (!planRows) return unavailable('accepted_plan_history_unavailable')
+
+  const plans = planRows.map(row => readPlan(row, timezone))
+  if (plans.some(plan => !plan) || new Set(planRows.map(row => row.id)).size !== planRows.length) {
+    return unavailable('accepted_plan_timeline_invalid')
+  }
+  const days = Array.from({ length: window.days }, (_, index) => Date.parse(startDate) + index * DAY_MS)
+  const activePlans = new Map<string, Plan[]>()
+  for (const instant of days) {
+    const date = dateKey(instant)
+    const byProgram = new Map<string, Plan>()
+    for (const plan of plans) {
+      if (!plan || plan.effectiveFrom > date) continue
+      const previous = byProgram.get(plan.programId)
+      if (!previous || plan.acceptedAt > previous.acceptedAt) byProgram.set(plan.programId, plan)
+      else if (plan.acceptedAt === previous.acceptedAt) return unavailable('accepted_plan_timeline_conflicting')
+    }
+    activePlans.set(date, [...byProgram.values()].filter(plan => plan.windowEnd === null || plan.windowEnd >= date))
+  }
+  const selected = [...new Map([...activePlans.values()].flat().map(plan => [plan.id, plan])).values()]
+  const planIds = selected.map(plan => plan.id)
+  const [slotRows, manifests] = planIds.length ? await Promise.all([
+    ownedRows(database.from('coach_effective_prescribed_sessions')
+      .select('id,user_id,program_id,plan_version_id,execution_plan_version_id,scheduled_date,session_index,prescription,status,completed_workout_id,has_reports,updated_at',
+        { count: 'exact' })
+      .eq('user_id', userId).in('plan_version_id', planIds).order('plan_version_id', { ascending: true })
+      .order('session_index', { ascending: true }).order('id', { ascending: true }).limit(SLOT_LIMIT), userId),
+    ownedRows(database.from('training_plan_versions').select('id,user_id,intent', { count: 'exact' })
+      .eq('user_id', userId).in('id', planIds).order('id', { ascending: true }).limit(PLAN_LIMIT), userId),
+  ]) : [[], []]
+  if (!slotRows || !manifests || slotRows.some(row => !planIds.includes(String(row.plan_version_id)))
+    || manifests.length !== planIds.length || new Set(manifests.map(row => row.id)).size !== planIds.length
+    || manifests.some(row => !planIds.includes(row.id))) return unavailable('accepted_schedule_unavailable')
+
+  const gaps = new Set<string>()
+  const schedules = new Map(selected.map(plan => {
+    const rows = readSlots(plan, slotRows.filter(row => row.plan_version_id === plan.id), manifests.find(row => row.id === plan.id), cutoff)
+    if (!rows) gaps.add('accepted_schedule_incomplete')
+    if (rows?.some(row => row.date === null)) gaps.add('accepted_sessions_without_dates')
+    return [plan.id, rows]
+  }))
+  const slotDays = new Map<string, Slot[]>()
+  const coveredDays = new Set<string>()
+  for (const [date, versions] of activePlans) {
+    const applicable = versions.filter(plan => plan.windowStart !== null || schedules.get(plan.id)?.some(row => row.date === date))
+    if (applicable.length > 1) {
+      gaps.add('overlapping_accepted_programs')
+      continue
+    }
+    if (!applicable.length) continue
+    const rows = schedules.get(applicable[0].id)
+    if (!rows) continue
+    coveredDays.add(date)
+    slotDays.set(date, rows.filter(row => row.date === date))
+  }
+  if (gaps.size && ![...coveredDays].some(date => date <= observedThroughDate)) {
+    return { status: 'partial', totals: null, followThrough: null, weeks: [], gaps: [...gaps] }
+  }
+
+  const workoutIds = [...new Set([...slotDays].filter(([date]) => date <= observedThroughDate).flatMap(([, slots]) =>
+    slots.flatMap(slot => !slot.changedAfterRead && slot.state === 'completed' && slot.workoutId ? [slot.workoutId] : [])))]
+  const workoutRows = workoutIds.length ? await ownedRows(database.from('workouts')
+    .select('id,user_id,workout_date,execution_status,created_at,updated_at', { count: 'exact' })
+    .eq('user_id', userId).in('id', workoutIds).order('id', { ascending: true }).limit(SLOT_LIMIT), userId) : []
+  const workouts = new Map(workoutRows?.filter(row => workoutIds.includes(row.id)).map(row => [row.id, row]))
+  if (!workoutRows || workoutRows.length !== workouts.size) {
+    workouts.clear()
+    gaps.add('linked_workout_read_unavailable')
+  }
+  const usedWorkouts = new Set<string>()
+  const totals = counts()
+  const weeks: WeekCounts[] = []
+  for (const instant of days) {
+    const date = dateKey(instant)
+    const weekday = new Date(instant).getUTCDay()
+    let week = weeks.at(-1)
+    if (!week || weekday === 1) {
+      week = { startsOn: date, endsOn: date, ...counts() }
+      weeks.push(week)
+    }
+    week.endsOn = date
+    const add = (key: keyof Counts) => {
+      totals[key]++
+      week[key]++
+    }
+    if (date <= observedThroughDate) {
+      if (coveredDays.has(date)) add('acceptedPlanDays')
+      else add('observedDaysWithoutVerifiedSchedule')
+    }
+    for (const slot of slotDays.get(date) ?? []) {
+      if (date > observedThroughDate) {
+        add('upcoming')
+        continue
+      }
+      add('scheduledThroughDate')
+      // Legacy versions have dated prescribed rows but no exact weekly manifest.
+      if (slot.legacySchedule) add('savedLegacySessionsThroughDate')
+      if (slot.changedAfterRead) {
+        add('unverifiedCompletion')
+        gaps.add('session_changed_during_review')
+      } else if (slot.state === 'skipped') add('skipped')
+      else if (slot.state === 'planned') {
+        if (date === today) add('openToday')
+        else if (slot.hasReports) add('unfinalizedEvidence')
+        else add('noLinkedRecord')
+      } else {
+        const workout = slot.workoutId ? workouts.get(slot.workoutId) : undefined
+        const workoutDate = workout?.workout_date
+        if (!workout || workout.execution_status !== 'completed' || typeof workoutDate !== 'string'
+          || !Number.isFinite(Date.parse(workoutDate)) || dateKey(Date.parse(workoutDate)) !== workoutDate
+          || usedWorkouts.has(workout.id) || timestampAfterRead(workout.created_at, cutoff)
+          || timestampAfterRead(workout.updated_at, cutoff)) {
+          add('unverifiedCompletion')
+          gaps.add('linked_completion_unverified')
+          continue
+        }
+        usedWorkouts.add(workout.id)
+        if (today && workoutDate > today) add('completedAfterObservationDate')
+        else if (workoutDate < startDate || workoutDate > endDate) add('completedOutsideMonth')
+        else if (workoutDate > observedThroughDate) add('completedAfterObservationDate')
+        else {
+          add('completedLinked')
+          if (workoutDate > date) add('completedLate')
+          if (slot.carriedExecution) add('completedCarriedForward')
+        }
+      }
+    }
+  }
+  const status = gaps.size ? 'partial' : coveredDays.size ? 'available' : 'no_accepted_plan'
+  const sessionsDueForReview = totals.scheduledThroughDate - totals.openToday
+  return {
+    status,
+    totals,
+    followThrough: {
+      linkedCompletions: totals.completedLinked,
+      sessionsDueForReview,
+      recordedCompletionRatio: status === 'available' && sessionsDueForReview > 0
+        ? totals.completedLinked / sessionsDueForReview : null,
+    },
+    weeks,
+    gaps: [...gaps],
+  }
+}
