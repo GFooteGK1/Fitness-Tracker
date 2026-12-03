@@ -3,7 +3,8 @@ import { CoachingContextError, contextObject } from './coaching-context'
 import { COACHING_PROGRAMMING_GUIDE } from './coaching-programming-guide'
 
 const LEGACY_COACHING_REFERENCE_VERSION = 'external-coaching-0.1.0'
-export const COACHING_REFERENCE_VERSION = 'external-coaching-0.2.0'
+const PREVIOUS_COACHING_REFERENCE_VERSION = 'external-coaching-0.2.0'
+export const COACHING_REFERENCE_VERSION = 'external-coaching-0.3.0'
 export const COACHING_REFERENCE_MAX_DOMAINS = 4
 export const COACHING_REFERENCE_MAX_RESPONSE_BYTES = 32_768
 export const COACHING_REFERENCE_DOMAINS = ['assessment', 'strength', 'power', 'conditioning', 'recovery', 'isometrics'] as const
@@ -76,9 +77,9 @@ const legacyPublication = {
   } satisfies Record<Domain, string[]>,
 }
 
-const currentPublication = {
+const previousPublication = {
   ...legacyPublication,
-  version: COACHING_REFERENCE_VERSION,
+  version: PREVIOUS_COACHING_REFERENCE_VERSION,
   review: {
     ...legacyPublication.review,
     interfaceReviewedAt: '2026-11-23',
@@ -86,7 +87,7 @@ const currentPublication = {
   },
   provenance: [
     ...legacyPublication.provenance,
-    { sourcePath: 'app/lib/coach/coaching-programming-guide.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+    { sourcePath: 'app/lib/coach/coaching-programming-guide.ts', sourceVersion: PREVIOUS_COACHING_REFERENCE_VERSION,
       role: 'goal_driven_programming_and_review' },
   ],
   supersession: {
@@ -110,7 +111,56 @@ const currentPublication = {
   },
 }
 
-type Publication = typeof legacyPublication & { programmingGuide?: typeof COACHING_PROGRAMMING_GUIDE }
+const currentPublication = {
+  ...previousPublication,
+  version: COACHING_REFERENCE_VERSION,
+  review: {
+    ...previousPublication.review,
+    interfaceReviewedAt: '2026-12-03',
+    scope: 'Adds comparable assessments, maximal-strength loading and progression guidance, and an optional bench-volume trial. Examples are not default prescriptions.',
+  },
+  provenance: [
+    ...previousPublication.provenance,
+    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+      role: 'comparable_assessment_strength_progression_and_optional_bench_volume_trial' },
+  ],
+  programmingGuide: {
+    ...COACHING_PROGRAMMING_GUIDE,
+    steps: COACHING_PROGRAMMING_GUIDE.steps.map(step => step.id === 'assess_goals' ? {
+      ...step,
+      instructions: [
+        ...step.instructions,
+        'Use a recent comparable 1RM or labeled credible e1RM. A clean lift-specific 7–8RM is a rough heavy-load proxy, not an exact percentage. Prescribe reps separately. With no usable baseline, propose a safe submaximal assessment. Avoid max estimates from other variations or one velocity reading.',
+        'For jumps record variant, warm-up, surface, rest, measurement method and every attempt. Compare best of three under the same protocol.',
+        'For sprints record observed distance or split, units, start, timer and conditions. Label projections and never score them as measured finishes. Jumps and bar speed cannot establish sprint gains.',
+        'Keep changed or undocumented results visible and do not merge their trends or award a cross-method personal record without verifying comparability. For changed methods, establish a new baseline or test the methods side by side.',
+      ],
+    } : step.id === 'set_build_and_maintenance_dose' ? {
+      ...step,
+      instructions: [
+        ...step.instructions,
+        'Default maximal-strength main sets to 80% or more of a current 1RM or credible e1RM. Use the block, rep target and readiness. Warm-ups, deloads, technique and rep-capacity work are not held to that floor. Explain exceptions.',
+        'Optional 3–7 bench volume trial: replace, rather than add to, existing bench volume. Keep a separate heavy exposure with full rests and submaximal test-load practice as appropriate.',
+        'Start one bout at about 65% of current or estimated 1RM. Do 3, 4, 5, 6, 7 reps with 15 seconds between sets. Use safeties or a spotter. Stop before missed reps or form loss. Increase slightly after 25 clean reps with 1–2 in reserve. Reduce or remove if heavy work or recovery suffers.',
+        'Judge fixed-load capacity with a fresh baseline and fresh retest at the same load after about four weeks. Match rep standards and conditions. Ladder completion and bar speed are context, not substitutes for clean reps.',
+      ],
+    } : step.id === 'progress_from_evidence' ? {
+      ...step,
+      instructions: [
+        ...step.instructions,
+        'Compare recent reliable velocity at matching lift, load, technique, range, device and velocity metric. Account for order and fatigue. If rep quality, RPE or reserve, recovery and velocity agree and the plan allows, propose a small increase in one variable and cite the evidence.',
+        'Show any disagreement between velocity and athlete feedback. If the athlete still feels off, hold or reduce. If they feel better and comparable warm-ups agree, offer a small optional increase with a stop rule. Never override symptoms or progress on one reading. If velocity is missing, use effort, technique and recovery.',
+      ],
+    } : step),
+    sources: [
+      ...COACHING_PROGRAMMING_GUIDE.sources,
+      { title: 'Laurent et al. (2016), 3–7 bench press training', url: 'https://www.sciencedirect.com/science/article/pii/S0765159716300296',
+        scope: 'Eight-week bench 1RM trial at 70% 1RM. It did not test fixed-load rep endurance or hypertrophy. The conservative start and four-week review are coaching choices.' },
+    ],
+  },
+}
+
+type Publication = typeof legacyPublication & { programmingGuide?: typeof currentPublication.programmingGuide }
 type PublishedReference = { publication: Publication; contentHash: string }
 
 // Hash exact UTF-8 JSON.stringify bytes (in publication insertion order), not a
@@ -120,7 +170,7 @@ export function coachingReferenceHash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex')
 }
 const publications = new Map<string, PublishedReference>()
-for (const publication of [legacyPublication, currentPublication]) {
+for (const publication of [legacyPublication, previousPublication, currentPublication]) {
   publications.set(publication.version, { publication, contentHash: coachingReferenceHash(publication) })
 }
 
