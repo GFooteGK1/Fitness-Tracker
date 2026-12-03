@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { coachingReferencePointer, readCoachingReference, COACHING_REFERENCE_MAX_RESPONSE_BYTES, COACHING_REFERENCE_VERSION } from '../../app/lib/coach/external-coaching-reference'
+import { coachingReferencePointer, readCoachingReference, COACHING_REFERENCE_DOMAINS, COACHING_REFERENCE_MAX_RESPONSE_BYTES, COACHING_REFERENCE_VERSION } from '../../app/lib/coach/external-coaching-reference'
 import { createCoachingReferenceTool } from '../../app/lib/coach/coaching-reference-tool'
 import { contextClient, contextOwner } from '../fixtures/coaching-context'
 
@@ -151,6 +151,24 @@ describe('reference tool authorization and effect boundary', () => {
     expect(db.from).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
     expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('keeps every supported domain selection within the actual tool response budget', async () => {
+    const { db } = contextClient()
+    const tool = createCoachingReferenceTool(async () => ({ principal: principal(), db }), policy)
+    const available = [...COACHING_REFERENCE_DOMAINS]
+    let selections = 0
+    for (let mask = 0; mask < 2 ** available.length; mask++) {
+      const domains = available.filter((_, index) => (mask & (1 << index)) !== 0)
+      if (domains.length > 4) continue
+      const result = await tool.call({ domains })
+      expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
+      expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(COACHING_REFERENCE_MAX_RESPONSE_BYTES)
+      expect(result.structuredContent.reference.selectedDomains).toEqual(domains)
+      selections++
+    }
+    expect(selections).toBe(57)
+    expect(db.from).not.toHaveBeenCalled()
   })
 
   it.each([{ subject: '' }, { clientId: 'other' }, { issuer: 'other' }, { resource: 'other' }, { expiresAt: 0 },

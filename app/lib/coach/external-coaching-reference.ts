@@ -130,26 +130,26 @@ const currentPublication = {
       ...step,
       instructions: [
         ...step.instructions,
-        'For each priority lift use a recent comparable 1RM or credible, labeled e1RM. A clean lift-specific 7–8RM is a rough heavy-load proxy, not an exact percentage or the prescribed reps. If no usable baseline exists, propose a safe submaximal assessment and estimate conservatively; do not infer a max from another variation or a single bar-speed reading.',
-        'Vertical jump example: choose one variant (e.g., standing with arm swing). Keep the warm-up, surface, rest, and measurement method consistent. Record every attempt; if using best of three, compare only with the best of three under the same protocol.',
-        'Sprint example: record the observed distance or split, units, start method, timing device, and relevant test conditions. Label extrapolated finish times as estimates; never score them as measured finishes. A higher jump or faster bar speed is supporting context, not evidence of a faster sprint.',
-        'Keep results from changed or undocumented methods visible, but do not merge their trends or award a cross-method personal record without evidence of comparability. For a changed method, establish a new baseline or test the methods side by side to check agreement.',
+        'Use a recent comparable 1RM or labeled credible e1RM. A clean lift-specific 7–8RM is a rough heavy-load proxy, not an exact percentage. Prescribe reps separately. With no usable baseline, propose a safe submaximal assessment. Avoid max estimates from other variations or one velocity reading.',
+        'For jumps record variant, warm-up, surface, rest, measurement method and every attempt. Compare best of three under the same protocol.',
+        'For sprints record observed distance or split, units, start, timer and conditions. Label projections and never score them as measured finishes. Jumps and bar speed cannot establish sprint gains.',
+        'Keep changed or undocumented results visible and do not merge their trends or award a cross-method personal record without verifying comparability. For changed methods, establish a new baseline or test the methods side by side.',
       ],
     } : step.id === 'set_build_and_maintenance_dose' ? {
       ...step,
       instructions: [
         ...step.instructions,
-        'When maximal strength is the primary stimulus, default the main working sets to 80% or more of a current 1RM or credible e1RM when appropriate. Use the block, rep target and readiness to pick load; warm-ups, deloads, technique work and rep-capacity work are not held to that floor. Explain any exception without forcing the load.',
-        'Optional 3–7 bench volume trial: replace, rather than add to, an existing bench volume session. Keep a separate heavy exposure with full rests and submaximal practice at the target test load when appropriate.',
-        'Start with one bout at a conservative load (about 65% of a current or estimated 1RM): 3, 4, 5, 6, 7 reps with 15 seconds between sets. Use safeties or a spotter. Stop before missed reps or loss of form. Add a small load increment only after 25 clean reps with 1–2 reps left in reserve. Reduce or remove the bout if it compromises heavy practice or recovery.',
-        'For a fixed-load rep goal, compare a fresh baseline with a fresh retest at the same load after about four weeks, using the same rep standard and similar conditions. More clean reps at that load is the outcome; ladder completion and bar speed are supporting context, not substitutes.',
+        'Default maximal-strength main sets to 80% or more of a current 1RM or credible e1RM. Use the block, rep target and readiness. Warm-ups, deloads, technique and rep-capacity work are not held to that floor. Explain exceptions.',
+        'Optional 3–7 bench volume trial: replace, rather than add to, existing bench volume. Keep a separate heavy exposure with full rests and submaximal test-load practice as appropriate.',
+        'Start one bout at about 65% of current or estimated 1RM. Do 3, 4, 5, 6, 7 reps with 15 seconds between sets. Use safeties or a spotter. Stop before missed reps or form loss. Increase slightly after 25 clean reps with 1–2 in reserve. Reduce or remove if heavy work or recovery suffers.',
+        'Judge fixed-load capacity with a fresh baseline and fresh retest at the same load after about four weeks. Match rep standards and conditions. Ladder completion and bar speed are context, not substitutes for clean reps.',
       ],
     } : step.id === 'progress_from_evidence' ? {
       ...step,
       instructions: [
         ...step.instructions,
-        'Compare velocity only across the same lift, load, technique and range, device and velocity metric; use recent reliable reps and consider set order and fatigue. Pair it with RPE or reps in reserve, rep quality and recovery. If those agree across recent work that the athlete is ready and the plan allows it, propose a small increase in one variable and state the evidence.',
-        'When bar speed and athlete feedback disagree, show both and check comparability. If the athlete still feels off, hold or reduce. If they feel better and comparable warm-ups corroborate it, offer a small optional increase with a stop rule. Never override symptoms or progress on a single datapoint. If velocity is missing, use effort, technique and recovery without inventing a reading.',
+        'Compare recent reliable velocity at matching lift, load, technique, range, device and velocity metric. Account for order and fatigue. If rep quality, RPE or reserve, recovery and velocity agree and the plan allows, propose a small increase in one variable and cite the evidence.',
+        'Show any disagreement between velocity and athlete feedback. If the athlete still feels off, hold or reduce. If they feel better and comparable warm-ups agree, offer a small optional increase with a stop rule. Never override symptoms or progress on one reading. If velocity is missing, use effort, technique and recovery.',
       ],
     } : step),
     sources: [
