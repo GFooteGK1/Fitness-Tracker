@@ -17,7 +17,7 @@ describe('versioned external coaching publication', () => {
     expect(result.selectedDomains).toEqual([])
     expect(result.reference.domains).toEqual({})
     expect(result.version).toBe('external-coaching-0.3.0')
-    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-01', inheritedEvidenceReviewDate: '2026-10-17' })
+    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-03', inheritedEvidenceReviewDate: '2026-10-17' })
     expect(result.reference.provenance.map(source => source.sourcePath)).toContain('docs/decisions/ADR-0039-chosen-llm-and-durable-context.md')
     expect(result.reference.supersession.scope).toBe('external_chosen_llm_interface_only')
     expect(result.reference.supersession.replacement).toContain('selected LLM authors programming')
@@ -42,7 +42,7 @@ describe('versioned external coaching publication', () => {
     })
   })
 
-  it('keeps the 0.2 publication immutable and isolates the new assessment guidance', () => {
+  it('keeps the 0.2 publication immutable and changes only the intended programming steps', () => {
     const previous = readCoachingReference({ version: 'external-coaching-0.2.0' })
     const current = readCoachingReference({})
     expect(previous.contentHash).toBe('3f76a97db3682acd0be002ff23c7fca6ca0c430ef63af1f4584f3c26974c7146')
@@ -50,13 +50,32 @@ describe('versioned external coaching publication', () => {
     expect(current.contentHash).not.toBe(previous.contentHash)
     const priorSteps = previous.reference.programmingGuide?.steps
     const currentSteps = current.reference.programmingGuide?.steps
-    expect(currentSteps?.slice(1)).toEqual(priorSteps?.slice(1))
+    const changedSteps = ['assess_goals', 'set_build_and_maintenance_dose']
+    expect(currentSteps?.filter(step => !changedSteps.includes(step.id))).toEqual(priorSteps?.filter(step => !changedSteps.includes(step.id)))
     const assessment = currentSteps?.find(step => step.id === 'assess_goals')?.instructions.join(' ')
     expect(assessment).toContain('best of three under the same protocol')
     expect(assessment).toContain('never score them as measured finishes')
     expect(assessment).toContain('do not merge their trends or award a cross-method personal record')
     expect(assessment).toContain('establish a new baseline or test the methods side by side')
     expect(priorSteps?.[0].instructions.join(' ')).not.toContain('cross-method personal record')
+  })
+
+  it('offers a bounded bench volume trial without changing the athlete plan', () => {
+    const previous = readCoachingReference({ version: 'external-coaching-0.2.0' })
+    const current = readCoachingReference({})
+    const step = (publication: typeof current) => publication.reference.programmingGuide?.steps.find(s => s.id === 'set_build_and_maintenance_dose')
+    const guidance = step(current)?.instructions.join(' ')
+    expect(guidance).toContain('Optional 3–7 bench volume trial')
+    expect(guidance).toContain('replace, rather than add to')
+    expect(guidance).toContain('separate heavy exposure')
+    expect(guidance).toContain('3, 4, 5, 6, 7 reps with 15 seconds between sets')
+    expect(guidance).toContain('fresh retest at the same load')
+    expect(guidance).toContain('not substitutes')
+    expect(step(previous)?.instructions.join(' ')).not.toContain('Optional 3–7')
+    expect(current.reference.programmingGuide?.sources).toContainEqual(expect.objectContaining({
+      url: 'https://www.sciencedirect.com/science/article/pii/S0765159716300296',
+      scope: expect.stringContaining('did not test fixed-load rep endurance'),
+    }))
   })
 
   it('preserves the previously published body and hashes for explicit legacy reads', () => {

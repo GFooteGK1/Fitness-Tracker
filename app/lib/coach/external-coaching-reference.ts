@@ -116,13 +116,13 @@ const currentPublication = {
   version: COACHING_REFERENCE_VERSION,
   review: {
     ...previousPublication.review,
-    interfaceReviewedAt: '2026-12-01',
-    scope: 'Adds jump and sprint assessment protocol examples and cross-method interpretation. No new numerical training targets or prescriptions.',
+    interfaceReviewedAt: '2026-12-03',
+    scope: 'Adds comparable jump and sprint assessments and an optional bench-volume trial. Examples are not default prescriptions.',
   },
   provenance: [
     ...previousPublication.provenance,
     { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
-      role: 'comparable_jump_and_sprint_assessment' },
+      role: 'comparable_assessment_and_optional_bench_volume_trial' },
   ],
   programmingGuide: {
     ...COACHING_PROGRAMMING_GUIDE,
@@ -134,7 +134,20 @@ const currentPublication = {
         'Sprint example: record the observed distance or split, units, start method, timing device, and relevant test conditions. Label extrapolated finish times as estimates; never score them as measured finishes. A higher jump or faster bar speed is supporting context, not evidence of a faster sprint.',
         'Keep results from changed or undocumented methods visible, but do not merge their trends or award a cross-method personal record without evidence of comparability. For a changed method, establish a new baseline or test the methods side by side to check agreement.',
       ],
+    } : step.id === 'set_build_and_maintenance_dose' ? {
+      ...step,
+      instructions: [
+        ...step.instructions,
+        'Optional 3–7 bench volume trial: replace, rather than add to, an existing bench volume session. Keep a separate heavy exposure with full rests and submaximal practice at the target test load when appropriate.',
+        'Start with one bout at a conservative load (about 65% of a current or estimated 1RM): 3, 4, 5, 6, 7 reps with 15 seconds between sets. Use safeties or a spotter. Stop before missed reps or loss of form. Add a small load increment only after 25 clean reps with 1–2 reps left in reserve. Reduce or remove the bout if it compromises heavy practice or recovery.',
+        'For a fixed-load rep goal, compare a fresh baseline with a fresh retest at the same load after about four weeks, using the same rep standard and similar conditions. More clean reps at that load is the outcome; ladder completion and bar speed are supporting context, not substitutes.',
+      ],
     } : step),
+    sources: [
+      ...COACHING_PROGRAMMING_GUIDE.sources,
+      { title: 'Laurent et al. (2016), 3–7 bench press training', url: 'https://www.sciencedirect.com/science/article/pii/S0765159716300296',
+        scope: 'Eight-week bench 1RM trial at 70% 1RM. It did not test fixed-load rep endurance or hypertrophy. The conservative start and four-week review are coaching choices.' },
+    ],
   },
 }
 
