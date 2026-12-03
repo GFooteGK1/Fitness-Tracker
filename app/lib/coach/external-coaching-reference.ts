@@ -117,12 +117,12 @@ const currentPublication = {
   review: {
     ...previousPublication.review,
     interfaceReviewedAt: '2026-12-03',
-    scope: 'Adds comparable jump and sprint assessments and an optional bench-volume trial. Examples are not default prescriptions.',
+    scope: 'Adds comparable assessments, maximal-strength loading and progression guidance, and an optional bench-volume trial. Examples are not default prescriptions.',
   },
   provenance: [
     ...previousPublication.provenance,
     { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
-      role: 'comparable_assessment_and_optional_bench_volume_trial' },
+      role: 'comparable_assessment_strength_progression_and_optional_bench_volume_trial' },
   ],
   programmingGuide: {
     ...COACHING_PROGRAMMING_GUIDE,
@@ -130,6 +130,7 @@ const currentPublication = {
       ...step,
       instructions: [
         ...step.instructions,
+        'For each priority lift use a recent comparable 1RM or credible, labeled e1RM. A clean lift-specific 7–8RM is a rough heavy-load proxy, not an exact percentage or the prescribed reps. If no usable baseline exists, propose a safe submaximal assessment and estimate conservatively; do not infer a max from another variation or a single bar-speed reading.',
         'Vertical jump example: choose one variant (e.g., standing with arm swing). Keep the warm-up, surface, rest, and measurement method consistent. Record every attempt; if using best of three, compare only with the best of three under the same protocol.',
         'Sprint example: record the observed distance or split, units, start method, timing device, and relevant test conditions. Label extrapolated finish times as estimates; never score them as measured finishes. A higher jump or faster bar speed is supporting context, not evidence of a faster sprint.',
         'Keep results from changed or undocumented methods visible, but do not merge their trends or award a cross-method personal record without evidence of comparability. For a changed method, establish a new baseline or test the methods side by side to check agreement.',
@@ -138,9 +139,17 @@ const currentPublication = {
       ...step,
       instructions: [
         ...step.instructions,
+        'When maximal strength is the primary stimulus, default the main working sets to 80% or more of a current 1RM or credible e1RM when appropriate. Use the block, rep target and readiness to pick load; warm-ups, deloads, technique work and rep-capacity work are not held to that floor. Explain any exception without forcing the load.',
         'Optional 3–7 bench volume trial: replace, rather than add to, an existing bench volume session. Keep a separate heavy exposure with full rests and submaximal practice at the target test load when appropriate.',
         'Start with one bout at a conservative load (about 65% of a current or estimated 1RM): 3, 4, 5, 6, 7 reps with 15 seconds between sets. Use safeties or a spotter. Stop before missed reps or loss of form. Add a small load increment only after 25 clean reps with 1–2 reps left in reserve. Reduce or remove the bout if it compromises heavy practice or recovery.',
         'For a fixed-load rep goal, compare a fresh baseline with a fresh retest at the same load after about four weeks, using the same rep standard and similar conditions. More clean reps at that load is the outcome; ladder completion and bar speed are supporting context, not substitutes.',
+      ],
+    } : step.id === 'progress_from_evidence' ? {
+      ...step,
+      instructions: [
+        ...step.instructions,
+        'Compare velocity only across the same lift, load, technique and range, device and velocity metric; use recent reliable reps and consider set order and fatigue. Pair it with RPE or reps in reserve, rep quality and recovery. If those agree across recent work that the athlete is ready and the plan allows it, propose a small increase in one variable and state the evidence.',
+        'When bar speed and athlete feedback disagree, show both and check comparability. If the athlete still feels off, hold or reduce. If they feel better and comparable warm-ups corroborate it, offer a small optional increase with a stop rule. Never override symptoms or progress on a single datapoint. If velocity is missing, use effort, technique and recovery without inventing a reading.',
       ],
     } : step),
     sources: [

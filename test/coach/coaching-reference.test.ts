@@ -50,7 +50,7 @@ describe('versioned external coaching publication', () => {
     expect(current.contentHash).not.toBe(previous.contentHash)
     const priorSteps = previous.reference.programmingGuide?.steps
     const currentSteps = current.reference.programmingGuide?.steps
-    const changedSteps = ['assess_goals', 'set_build_and_maintenance_dose']
+    const changedSteps = ['assess_goals', 'set_build_and_maintenance_dose', 'progress_from_evidence']
     expect(currentSteps?.filter(step => !changedSteps.includes(step.id))).toEqual(priorSteps?.filter(step => !changedSteps.includes(step.id)))
     const assessment = currentSteps?.find(step => step.id === 'assess_goals')?.instructions.join(' ')
     expect(assessment).toContain('best of three under the same protocol')
@@ -58,6 +58,18 @@ describe('versioned external coaching publication', () => {
     expect(assessment).toContain('do not merge their trends or award a cross-method personal record')
     expect(assessment).toContain('establish a new baseline or test the methods side by side')
     expect(priorSteps?.[0].instructions.join(' ')).not.toContain('cross-method personal record')
+  })
+
+  it('returns strength calibration, dose rules and athlete-led velocity interpretation in the core', () => {
+    const steps = readCoachingReference({}).reference.programmingGuide?.steps
+    const instructions = (id: string) => steps?.find(step => step.id === id)?.instructions.join(' ')
+    expect(instructions('assess_goals')).toContain('7–8RM is a rough heavy-load proxy')
+    expect(instructions('assess_goals')).toContain('propose a safe submaximal assessment')
+    expect(instructions('set_build_and_maintenance_dose')).toContain('80% or more')
+    expect(instructions('set_build_and_maintenance_dose')).toContain('rep-capacity work are not held to that floor')
+    expect(instructions('progress_from_evidence')).toContain('device and velocity metric')
+    expect(instructions('progress_from_evidence')).toContain('If the athlete still feels off, hold or reduce')
+    expect(instructions('progress_from_evidence')).toContain('If velocity is missing')
   })
 
   it('offers a bounded bench volume trial without changing the athlete plan', () => {
