@@ -27,6 +27,21 @@ export const activityStyles = String.raw`
     .activity-columns { display: grid; gap: 1rem; }
     .activity-columns > section { min-width: 0; }
     .activity-detail { color: var(--muted); }
+    #activity-card .activity-workout-format { font-size: 1.15rem; }
+    .activity-workout-movements { list-style: decimal; margin: .6rem 0 0; padding-inline-start: 1.6rem; }
+    .activity-workout-movements li + li { margin-top: .3rem; }
+    .activity-workout-finish { margin-top: .8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .activity-workout-summary .entry-state { margin-top: .5rem; }
+    .activity-session-disclosure { margin-top: .7rem; }
+    .activity-session-disclosure > summary {
+      min-height: 44px;
+      padding-block: .55rem;
+      cursor: pointer;
+    }
+    .activity-session-disclosure > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .activity-session-section { margin: .5rem 0 .8rem; }
+    .activity-session-section :is(h4, h5) { margin: 0 0 .25rem; font-size: 1rem; }
+    .activity-session-format { margin-top: .25rem; font-weight: 700; }
     @media (min-width: 38rem) {
       .activity-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -63,6 +78,67 @@ ${activityWorkoutEntries}
 `
 
 export const activityRendererScript = String.raw`
+      function appendActivityLines(container, lines, { ordered = false } = {}) {
+        if (!lines.length) return;
+        const list = document.createElement(ordered ? 'ol' : 'ul');
+        list.className = ordered ? 'activity-workout-movements' : 'activity-detail';
+        for (const text of lines) {
+          const line = document.createElement('li');
+          line.textContent = text;
+          list.append(line);
+        }
+        container.append(list);
+      }
+
+      function appendCircuit(container, summary) {
+        appendActivityLines(container, summary.movements, { ordered: true });
+        if (summary.finishTime) {
+          const finish = document.createElement('p');
+          finish.className = 'activity-workout-finish';
+          finish.textContent = 'Finish time: ' + summary.finishTime;
+          container.append(finish);
+        }
+      }
+
+      function renderSessionSection(section, headingTag) {
+        const container = document.createElement('div');
+        container.className = 'activity-session-section';
+        const title = document.createElement(headingTag);
+        title.textContent = section.label;
+        container.append(title);
+        const summary = section.workoutSummary;
+        if (summary) {
+          if (summary.format !== section.label) {
+            const format = document.createElement('p');
+            format.className = 'activity-session-format';
+            format.textContent = summary.format;
+            container.append(format);
+          }
+          appendCircuit(container, summary);
+        } else {
+          appendActivityLines(container, section.details);
+        }
+        return container;
+      }
+
+      function renderSessionDisclosure(session, headingTag) {
+        const disclosure = document.createElement('details');
+        disclosure.className = 'activity-session-disclosure';
+        const summary = document.createElement('summary');
+        summary.textContent = 'Full session';
+        disclosure.append(summary);
+        for (const section of session.sections) {
+          disclosure.append(renderSessionSection(section, headingTag));
+        }
+        if (session.detailsIncomplete) {
+          const note = document.createElement('p');
+          note.className = 'muted section-note';
+          note.textContent = 'Some saved session details are unavailable.';
+          disclosure.append(note);
+        }
+        return disclosure;
+      }
+
       function renderActivity(activity, domains = ['workouts', 'meals']) {
         if (!activity || typeof activity.date !== 'string' || typeof activity.timezone !== 'string') {
           throw new Error('Activity result missing');
@@ -88,24 +164,31 @@ export const activityRendererScript = String.raw`
           const entries = records.entries.map(entry => {
             const item = document.createElement('li');
             item.className = 'entry';
-            const title = document.createElement(domains.length === 1 ? 'h3' : 'h4');
-            title.textContent = entry.label;
-            item.append(title);
+            const headingTag = domains.length === 1 ? 'h3' : 'h4';
+            const session = domain === 'workouts' ? entry.session : null;
+            const summary = domain === 'workouts' ? entry.workoutSummary : null;
+            if (session) {
+              item.append(renderSessionSection(session.focus, headingTag));
+            } else {
+              const title = document.createElement(headingTag);
+              title.textContent = summary ? summary.format : entry.label;
+              item.append(title);
+              if (summary) {
+                item.classList.add('activity-workout-summary');
+                title.className = 'activity-workout-format';
+                appendCircuit(item, summary);
+              }
+            }
             if (Number.isInteger(entry.revision) && entry.revision > 1) {
               const correction = document.createElement('p');
               correction.className = 'entry-state';
               correction.textContent = 'Revised';
               item.append(correction);
             }
-            if (entry.details.length) {
-              const details = document.createElement('ul');
-              details.className = 'activity-detail';
-              for (const text of entry.details) {
-                const detail = document.createElement('li');
-                detail.textContent = text;
-                details.append(detail);
-              }
-              item.append(details);
+            if (session) {
+              item.append(renderSessionDisclosure(session, domains.length === 1 ? 'h4' : 'h5'));
+            } else if (!summary) {
+              appendActivityLines(item, entry.details);
             }
             return item;
           });
