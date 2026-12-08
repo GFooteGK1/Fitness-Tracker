@@ -1,4 +1,7 @@
 {
+  "git": {
+    "deploymentEnabled": false
+  },
   "schedules": {
     "whoop-owner-reconciliation": {
       "path": "/api/whoop/sync-all",
