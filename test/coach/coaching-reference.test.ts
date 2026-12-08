@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { coachingReferencePointer, readCoachingReference, COACHING_REFERENCE_MAX_RESPONSE_BYTES, COACHING_REFERENCE_VERSION } from '../../app/lib/coach/external-coaching-reference'
+import { coachingReferencePointer, readCoachingReference, COACHING_REFERENCE_DOMAINS, COACHING_REFERENCE_MAX_RESPONSE_BYTES, COACHING_REFERENCE_VERSION } from '../../app/lib/coach/external-coaching-reference'
 import { createCoachingReferenceTool } from '../../app/lib/coach/coaching-reference-tool'
 import { contextClient, contextOwner } from '../fixtures/coaching-context'
 
@@ -16,8 +16,8 @@ describe('versioned external coaching publication', () => {
     const result = readCoachingReference({})
     expect(result.selectedDomains).toEqual([])
     expect(result.reference.domains).toEqual({})
-    expect(result.version).toBe('external-coaching-0.2.0')
-    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-11-23', inheritedEvidenceReviewDate: '2026-10-17' })
+    expect(result.version).toBe('external-coaching-0.3.0')
+    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-03', inheritedEvidenceReviewDate: '2026-10-17' })
     expect(result.reference.provenance.map(source => source.sourcePath)).toContain('docs/decisions/ADR-0039-chosen-llm-and-durable-context.md')
     expect(result.reference.supersession.scope).toBe('external_chosen_llm_interface_only')
     expect(result.reference.supersession.replacement).toContain('selected LLM authors programming')
@@ -40,6 +40,56 @@ describe('versioned external coaching publication', () => {
         sources: expect.arrayContaining([expect.objectContaining({ title: expect.any(String), url: expect.stringMatching(/^https:\/\//), scope: expect.any(String) })]),
       },
     })
+  })
+
+  it('keeps the 0.2 publication immutable and changes only the intended programming steps', () => {
+    const previous = readCoachingReference({ version: 'external-coaching-0.2.0' })
+    const current = readCoachingReference({})
+    expect(previous.contentHash).toBe('3f76a97db3682acd0be002ff23c7fca6ca0c430ef63af1f4584f3c26974c7146')
+    expect(hash(previous.reference)).toBe(previous.selectedContentHash)
+    expect(current.contentHash).not.toBe(previous.contentHash)
+    const priorSteps = previous.reference.programmingGuide?.steps
+    const currentSteps = current.reference.programmingGuide?.steps
+    const changedSteps = ['assess_goals', 'set_build_and_maintenance_dose', 'progress_from_evidence']
+    expect(currentSteps?.filter(step => !changedSteps.includes(step.id))).toEqual(priorSteps?.filter(step => !changedSteps.includes(step.id)))
+    const assessment = currentSteps?.find(step => step.id === 'assess_goals')?.instructions.join(' ')
+    expect(assessment).toContain('Use the named protocol’s attempt count and scoring. Keep practice separate.')
+    expect(assessment).not.toContain('best of three')
+    expect(assessment).toContain('show each observed time with its distance, units and timing method')
+    expect(assessment).toContain('never score them as measured finishes')
+    expect(assessment).toContain('do not merge their trends or award a cross-method personal record')
+    expect(assessment).toContain('establish a new baseline or test the methods side by side')
+    expect(priorSteps?.[0].instructions.join(' ')).not.toContain('cross-method personal record')
+  })
+
+  it('returns strength calibration, dose rules and athlete-led velocity interpretation in the core', () => {
+    const steps = readCoachingReference({}).reference.programmingGuide?.steps
+    const instructions = (id: string) => steps?.find(step => step.id === id)?.instructions.join(' ')
+    expect(instructions('assess_goals')).toContain('7–8RM is a rough heavy-load proxy')
+    expect(instructions('assess_goals')).toContain('propose a safe submaximal assessment')
+    expect(instructions('set_build_and_maintenance_dose')).toContain('80% or more')
+    expect(instructions('set_build_and_maintenance_dose')).toContain('rep-capacity work are not held to that floor')
+    expect(instructions('progress_from_evidence')).toContain('device and velocity metric')
+    expect(instructions('progress_from_evidence')).toContain('If the athlete still feels off, hold or reduce')
+    expect(instructions('progress_from_evidence')).toContain('If velocity is missing')
+  })
+
+  it('offers a bounded bench volume trial without changing the athlete plan', () => {
+    const previous = readCoachingReference({ version: 'external-coaching-0.2.0' })
+    const current = readCoachingReference({})
+    const step = (publication: typeof current) => publication.reference.programmingGuide?.steps.find(s => s.id === 'set_build_and_maintenance_dose')
+    const guidance = step(current)?.instructions.join(' ')
+    expect(guidance).toContain('Optional 3–7 bench volume trial')
+    expect(guidance).toContain('replace, rather than add to')
+    expect(guidance).toContain('separate heavy exposure')
+    expect(guidance).toContain('3, 4, 5, 6, 7 reps with 15 seconds between sets')
+    expect(guidance).toContain('fresh retest at the same load')
+    expect(guidance).toContain('not substitutes')
+    expect(step(previous)?.instructions.join(' ')).not.toContain('Optional 3–7')
+    expect(current.reference.programmingGuide?.sources).toContainEqual(expect.objectContaining({
+      url: 'https://www.sciencedirect.com/science/article/pii/S0765159716300296',
+      scope: expect.stringContaining('did not test fixed-load rep endurance'),
+    }))
   })
 
   it('preserves the previously published body and hashes for explicit legacy reads', () => {
@@ -103,6 +153,24 @@ describe('reference tool authorization and effect boundary', () => {
     expect(db.from).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
     expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('keeps every supported domain selection within the actual tool response budget', async () => {
+    const { db } = contextClient()
+    const tool = createCoachingReferenceTool(async () => ({ principal: principal(), db }), policy)
+    const available = [...COACHING_REFERENCE_DOMAINS]
+    let selections = 0
+    for (let mask = 0; mask < 2 ** available.length; mask++) {
+      const domains = available.filter((_, index) => (mask & (1 << index)) !== 0)
+      if (domains.length > 4) continue
+      const result = await tool.call({ domains })
+      expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
+      expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(COACHING_REFERENCE_MAX_RESPONSE_BYTES)
+      expect(result.structuredContent.reference.selectedDomains).toEqual(domains)
+      selections++
+    }
+    expect(selections).toBe(57)
+    expect(db.from).not.toHaveBeenCalled()
   })
 
   it.each([{ subject: '' }, { clientId: 'other' }, { issuer: 'other' }, { resource: 'other' }, { expiresAt: 0 },

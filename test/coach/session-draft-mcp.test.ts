@@ -565,7 +565,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
         daySchedule: 'planned', hasPlannedSession: true,
         historyCoverage: { complete: true, athleteCoverage: 'unknown' },
         checkIn: { fatigue: 'usual', sleep: 'usual' }, checkInScale: 'relative-to-usual',
-        playbook: { version: 'external-coaching-0.2.0', contentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+        playbook: { version: 'external-coaching-0.3.0', contentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
           selectedDomains: ['assessment', 'conditioning', 'recovery'] },
         weeks: [
           { startsOn: '2026-09-21', endsOn: '2026-09-27', workoutIds: [firstWorkout], loggedWorkoutCount: 1 },
@@ -625,7 +625,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
       expect(prepared.isError).not.toBe(true)
       expect(prepared.structuredContent).toMatchObject({ status: 'ready', evidence: {
         goals: [expect.objectContaining({ id: goalId })],
-        playbook: { version: 'external-coaching-0.2.0', selectedDomains,
+        playbook: { version: 'external-coaching-0.3.0', selectedDomains,
           reference: { programmingGuide: { steps: expect.arrayContaining([
             expect.objectContaining({ id: 'set_build_and_maintenance_dose' }),
             expect.objectContaining({ id: 'review_month' }),
