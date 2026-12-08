@@ -53,7 +53,8 @@ describe('versioned external coaching publication', () => {
     const changedSteps = ['assess_goals', 'set_build_and_maintenance_dose', 'progress_from_evidence']
     expect(currentSteps?.filter(step => !changedSteps.includes(step.id))).toEqual(priorSteps?.filter(step => !changedSteps.includes(step.id)))
     const assessment = currentSteps?.find(step => step.id === 'assess_goals')?.instructions.join(' ')
-    expect(assessment).toContain('best of three under the same protocol')
+    expect(assessment).toContain('Use the named protocol’s attempt count and scoring. Keep practice separate.')
+    expect(assessment).not.toContain('best of three')
     expect(assessment).toContain('never score them as measured finishes')
     expect(assessment).toContain('do not merge their trends or award a cross-method personal record')
     expect(assessment).toContain('establish a new baseline or test the methods side by side')
