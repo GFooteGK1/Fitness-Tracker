@@ -2,7 +2,6 @@
 import { CaptureReceiptPanel, type ReceiptResult } from '@/app/components/capture/CaptureReceiptPanel'
 
 import React, { useState, lazy, Suspense } from 'react'
-import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useAuth } from '@/app/lib/auth/AuthContext'
 import ProtectedRoute from '@/app/components/auth/ProtectedRoute'
@@ -17,6 +16,7 @@ const DailyProgressView = lazy(() => import('@/app/components/DailyProgressView'
 const WeeklyAdherenceView = lazy(() => import('@/app/components/WeeklyAdherenceView'))
 const MealInputEnhanced = lazy(() => import('@/app/components/MealInputEnhanced'))
 const TargetManagement = lazy(() => import('@/app/components/TargetManagement'))
+const BodyCompositionTrends = lazy(() => import('@/app/components/BodyCompositionTrends'))
 
 // Loading component for lazy-loaded components
 const ComponentLoader = ({ children }: { children: string }) => (
@@ -41,14 +41,10 @@ function FoodProgressContent() {
   const searchParams = useSearchParams()
   const viewParam = searchParams.get('view')
   const ownedProfile = user && profile?.userId === user.id ? profile : null
-  const weightKg = ownedProfile?.bodyMetrics.weight_kg
-  const imperial = ownedProfile?.preferences.units === 'imperial'
-  const reportedWeight = typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0
-    ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(imperial ? weightKg * 2.2046226218 : weightKg)
-      + (imperial ? ' lb' : ' kg')
-    : null
+  const units = ownedProfile?.preferences.units ?? 'metric'
 
-  const [currentView, setCurrentView] = useState<'daily' | 'weekly' | 'camera' | 'targets'>('daily')
+  const [currentView, setCurrentView] = useState<'daily' | 'weekly' | 'trends' | 'camera' | 'targets'>('daily')
+  const [openWeighIn, setOpenWeighIn] = useState(false)
   const [selectedDate, setSelectedDate] = useState(new Date())
   const [targets, setTargets] = useState<DailyTargets | null>(null)
   const [showExport, setShowExport] = useState(false)
@@ -56,7 +52,7 @@ function FoodProgressContent() {
 
   // Sync tab state from URL search params (works reliably in production)
   React.useEffect(() => {
-    if (viewParam === 'camera' || viewParam === 'targets' || viewParam === 'weekly' || viewParam === 'daily') {
+    if (viewParam === 'camera' || viewParam === 'targets' || viewParam === 'weekly' || viewParam === 'daily' || viewParam === 'trends') {
       setCurrentView(viewParam)
     }
   }, [viewParam])
@@ -151,6 +147,8 @@ function FoodProgressContent() {
       breadcrumbs.push({ label: 'Week', current: true } as any)
     } else if (currentView === 'targets') {
       breadcrumbs.push({ label: 'Manage Targets', current: true } as any)
+    } else if (currentView === 'trends') {
+      breadcrumbs.push({ label: 'Trends', current: true } as any)
     } else {
       breadcrumbs.push({ label: 'Day', current: true } as any)
     }
@@ -225,45 +223,31 @@ function FoodProgressContent() {
         </div>
 
         {captureResult && <CaptureReceiptPanel result={captureResult} />}
-        {ownedProfile && (currentView === 'daily' || currentView === 'weekly') && (
-          <section aria-labelledby="nutrition-weight-label" className="app-panel mb-4 flex flex-wrap items-center justify-between gap-3 p-3 sm:mb-6 sm:px-6">
-            <div>
-              <h2 id="nutrition-weight-label" className="font-semibold">Latest self-reported weight</h2>
-              <p className="text-gray-600 dark:text-gray-400">{reportedWeight ?? 'No weight reported'}</p>
-            </div>
-            <Link href="/profile#measurements" className="app-secondary">
-              {reportedWeight === null ? 'Add weight' : 'Edit weight'}
-            </Link>
+        {(currentView === 'daily' || currentView === 'weekly') && (
+          <section aria-labelledby="nutrition-composition-label" className="app-panel mb-4 flex flex-wrap items-center justify-between gap-3 p-3 sm:mb-6 sm:px-6">
+            <h2 id="nutrition-composition-label" className="font-semibold">Body composition</h2>
+            <button type="button" className="app-secondary" onClick={() => { setOpenWeighIn(true); setCurrentView('trends') }}>Log weigh-in</button>
           </section>
         )}
         {/* Mobile-Optimized Navigation Header */}
         {currentView === 'camera' && <button type="button" className="app-secondary mb-4" onClick={() => setCurrentView('daily')}>← Back to nutrition</button>}
         <div className={`${currentView === 'camera' ? 'hidden' : ''} bg-white dark:bg-gray-800 rounded-xl p-3 sm:p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-4 sm:mb-6`}>
-          {/* Mobile View Toggle - Horizontal scroll on small screens */}
-          <div className="mb-2">
-            <div className="grid grid-cols-2 bg-gray-100 dark:bg-gray-700 rounded-lg p-1">
+          <div className="mb-2 grid grid-cols-3 rounded-lg bg-gray-100 p-1 dark:bg-gray-700" aria-label="Nutrition views" role="group">
+            {([
+              ['daily', 'Day'], ['weekly', 'Week'], ['trends', 'Trends'],
+            ] as const).map(([view, label]) => (
               <button
-                onClick={() => setCurrentView('daily')}
-                className={`px-3 sm:px-4 py-2 rounded-md font-medium transition-colors whitespace-nowrap text-sm sm:text-base ${
-                  currentView === 'daily'
-                    ? 'app-primary shadow-sm'
-                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100'
-                }`}
+                key={view}
+                type="button"
+                aria-pressed={currentView === view}
+                onClick={() => { setOpenWeighIn(false); setCurrentView(view) }}
+                className={currentView === view
+                  ? 'app-primary min-w-0 shadow-sm'
+                  : 'min-h-11 min-w-0 rounded-md px-2 font-medium text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-100'}
               >
-                Day
+                {label}
               </button>
-              <button
-                onClick={() => setCurrentView('weekly')}
-                className={`px-3 sm:px-4 py-2 rounded-md font-medium transition-colors whitespace-nowrap text-sm sm:text-base ${
-                  currentView === 'weekly'
-                    ? 'app-primary shadow-sm'
-                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100'
-                }`}
-              >
-                Week
-              </button>
-
-            </div>
+            ))}
           </div>
 
           {/* Date Picker */}
@@ -311,6 +295,12 @@ function FoodProgressContent() {
         </div>
 
         {/* Content */}
+        {currentView === 'trends' && user && (
+          <Suspense fallback={<ComponentLoader>trends</ComponentLoader>}>
+            <BodyCompositionTrends key={user.id} ownerId={user.id} units={units} openNew={openWeighIn} />
+          </Suspense>
+        )}
+
         {currentView === 'daily' && (
           <Suspense fallback={<ComponentLoader>Daily Progress</ComponentLoader>}>
             <DailyProgressView

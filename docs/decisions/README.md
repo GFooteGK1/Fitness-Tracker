@@ -76,3 +76,5 @@
 - [ADR-0055: Routine production release authority](ADR-0055-routine-production-release-authority.md) — Codex-owned routine releases with protected merge, production verification, and an eligible fallback.
 
 - [ADR-0058 — Verify workout saves at the source](ADR-0058-workout-save-outcomes.md) — proposed single-owner outcome journal and replay boundary for AI Ops Center.
+
+- [ADR-0060: Dated body composition in Nutrition](ADR-0060-dated-body-composition.md) — owner-scoped manual weigh-ins, dated trends and calorie log coverage.

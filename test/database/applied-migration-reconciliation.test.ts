@@ -17,6 +17,7 @@ const newPending = [
   '20261126132624_coach_daily_session_draft.sql',
   '20261128031405_personal_record_rep_maxes.sql',
   '20261129232122_workout_save_outcome_journal.sql',
+  '20261208123604_body_composition_measurements.sql',
 ]
 // Offline comparison only. This never connects to a database or repairs history.
 function pending(local: string[], applied: { version: string; name: string }[]) {
