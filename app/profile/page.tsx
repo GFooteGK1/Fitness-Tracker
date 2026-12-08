@@ -31,7 +31,7 @@ export default function ProfilePage() {
   }
   const button = 'app-secondary'
   const controls = <div className="mt-5 flex gap-3"><button type="button" disabled={saving} onClick={save} className="app-primary disabled:opacity-50">{saving ? 'Saving…' : 'Save changes'}</button><button type="button" disabled={saving} onClick={() => { setEditing(null); setDraft(null); setError('') }} className={button}>Cancel</button></div>
-  const section = (key: NonNullable<typeof editing>, title: string, summary: string, content: React.ReactNode) => <section className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
+  const section = (key: NonNullable<typeof editing>, title: string, summary: string, content: React.ReactNode) => <section id={key === 'body' ? 'measurements' : undefined} className="scroll-mt-24 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-800">
     <div className="flex items-start justify-between gap-3"><div><h2 className="text-lg font-semibold">{title}</h2><p className="mt-1 text-gray-600 dark:text-gray-400">{summary}</p></div>{editing !== key && <button type="button" disabled={saving || editing !== null} onClick={() => startEdit(key)} className={button} aria-label={`Edit ${title.toLowerCase()}`}>Edit</button>}</div>
     {editing === key && draft && <fieldset disabled={saving} className="mt-5">{content}{error && <p role="alert" className="mt-4 text-red-600 dark:text-red-400">{error}</p>}{controls}</fieldset>}
   </section>

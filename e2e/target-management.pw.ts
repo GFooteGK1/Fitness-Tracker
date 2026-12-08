@@ -87,3 +87,83 @@ test('unavailable targets retry safely on mobile and failed save preserves draft
   await expect(page.getByPlaceholder('150', { exact: true })).toHaveValue('150.5')
   await expect(page.getByPlaceholder('5.0', { exact: true })).toHaveValue('0')
 })
+
+test('Nutrition shows the latest self-reported weight from Profile', async ({ page }) => {
+  const profile = {
+    user_id: owner,
+    fitness_goals: ['Strength'],
+    activity_level: 'moderately_active',
+    body_metrics: { age: 40, height_cm: 180 },
+    preferences: { units: 'metric', notifications: true, privacy_level: 'private' },
+    medical_conditions: [],
+  }
+  let profileWrites = 0
+  let targetWrites = 0
+  let staleProfile = false
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.context().addCookies([{ name: 'sb-placeholder-auth-token',
+    value: encodeURIComponent(JSON.stringify([token, 'local-refresh-token', null, null, null])), url: origin, sameSite: 'Lax' }])
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin && !url.pathname.startsWith('/api/')) return route.continue()
+    if (url.origin === 'https://placeholder.supabase.co') {
+      if (url.pathname === '/auth/v1/user') return json(route, { id: owner, aud: 'authenticated', role: 'authenticated', email })
+      if (url.pathname === '/rest/v1/user_profiles') {
+        return json(route, staleProfile ? { ...profile, user_id: '88888888-8888-4888-8888-888888888888' } : profile)
+      }
+      return json(route, [])
+    }
+    if (url.origin !== origin) return route.abort('blockedbyclient')
+    if (url.pathname === '/api/profile' && route.request().method() === 'PUT') {
+      const update = route.request().postDataJSON()
+      expect(update.body_metrics).toEqual({ age: 40, height_cm: 180, weight_kg: 80 })
+      profileWrites++
+      profile.body_metrics = update.body_metrics
+      profile.preferences = update.preferences
+      return json(route, { profile })
+    }
+    if (url.pathname === '/api/targets') {
+      if (route.request().method() !== 'GET') targetWrites++
+      return json(route, { userId: owner, targetProtein: 150, targetCarbs: 200, targetFat: 60,
+        targetCalories: 1940, tolerancePct: 0, updatedAt: '2026-11-02T12:00:00Z' })
+    }
+    if (url.pathname === '/api/meals/daily') return json(route, { meals: [], dailyTotals: { protein: 0, carbs: 0, fat: 0, calories: 0 } })
+    if (url.pathname === '/api/whoop/data') return json(route, { connectionStatus: 'disconnected' })
+    return route.abort('blockedbyclient')
+  })
+
+  await page.goto('/food-progress')
+  const weight = page.getByRole('region', { name: 'Latest self-reported weight' })
+  await expect(weight).toContainText('No weight reported')
+  const addWeight = weight.getByRole('link', { name: 'Add weight' })
+  expect((await addWeight.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+  await addWeight.click()
+  await expect(page).toHaveURL(/\/profile#measurements$/)
+  await page.getByRole('button', { name: 'Edit measurements and units' }).click()
+  await page.getByRole('spinbutton', { name: 'Weight (kg) — optional' }).fill('80')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Changes saved.' })).toBeVisible()
+
+  await page.goto('/food-progress')
+  await expect(weight).toContainText('80 kg')
+  await page.getByLabel('Date', { exact: true }).fill('2026-11-01')
+  await expect(weight).toContainText('80 kg')
+  await page.getByRole('button', { name: 'Week', exact: true }).click()
+  await expect(weight).toContainText('80 kg')
+
+  await weight.getByRole('link', { name: 'Edit weight' }).click()
+  await page.getByRole('button', { name: 'Edit measurements and units' }).click()
+  await page.getByLabel('Measurement units').selectOption('imperial')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Changes saved.' })).toBeVisible()
+  await page.goto('/food-progress')
+  await expect(weight).toContainText('176.4 lb')
+  expect(profileWrites).toBe(2)
+  expect(targetWrites).toBe(0)
+
+  staleProfile = true
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Nutrition', exact: true })).toBeVisible()
+  await expect(weight).toHaveCount(0)
+})

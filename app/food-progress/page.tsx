@@ -2,6 +2,7 @@
 import { CaptureReceiptPanel, type ReceiptResult } from '@/app/components/capture/CaptureReceiptPanel'
 
 import React, { useState, lazy, Suspense } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useAuth } from '@/app/lib/auth/AuthContext'
 import ProtectedRoute from '@/app/components/auth/ProtectedRoute'
@@ -36,9 +37,16 @@ export default function FoodProgressPage() {
 }
 
 function FoodProgressContent() {
-  const { user } = useAuth()
+  const { user, profile } = useAuth()
   const searchParams = useSearchParams()
   const viewParam = searchParams.get('view')
+  const ownedProfile = user && profile?.userId === user.id ? profile : null
+  const weightKg = ownedProfile?.bodyMetrics.weight_kg
+  const imperial = ownedProfile?.preferences.units === 'imperial'
+  const reportedWeight = typeof weightKg === 'number' && Number.isFinite(weightKg) && weightKg > 0
+    ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(imperial ? weightKg * 2.2046226218 : weightKg)
+      + (imperial ? ' lb' : ' kg')
+    : null
 
   const [currentView, setCurrentView] = useState<'daily' | 'weekly' | 'camera' | 'targets'>('daily')
   const [selectedDate, setSelectedDate] = useState(new Date())
@@ -217,6 +225,17 @@ function FoodProgressContent() {
         </div>
 
         {captureResult && <CaptureReceiptPanel result={captureResult} />}
+        {ownedProfile && (currentView === 'daily' || currentView === 'weekly') && (
+          <section aria-labelledby="nutrition-weight-label" className="app-panel mb-4 flex flex-wrap items-center justify-between gap-3 p-3 sm:mb-6 sm:px-6">
+            <div>
+              <h2 id="nutrition-weight-label" className="font-semibold">Latest self-reported weight</h2>
+              <p className="text-gray-600 dark:text-gray-400">{reportedWeight ?? 'No weight reported'}</p>
+            </div>
+            <Link href="/profile#measurements" className="app-secondary">
+              {reportedWeight === null ? 'Add weight' : 'Edit weight'}
+            </Link>
+          </section>
+        )}
         {/* Mobile-Optimized Navigation Header */}
         {currentView === 'camera' && <button type="button" className="app-secondary mb-4" onClick={() => setCurrentView('daily')}>← Back to nutrition</button>}
         <div className={`${currentView === 'camera' ? 'hidden' : ''} bg-white dark:bg-gray-800 rounded-xl p-3 sm:p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-4 sm:mb-6`}>
