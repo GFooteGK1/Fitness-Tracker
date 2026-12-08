@@ -1,8 +1,9 @@
 {
-  "crons": [
-    {
+  "schedules": {
+    "whoop-owner-reconciliation": {
       "path": "/api/whoop/sync-all",
-      "schedule": "30 10 * * *"
+      "requestMethod": "GET",
+      "schedule": "30 * * * *"
     }
-  ]
+  }
 }
