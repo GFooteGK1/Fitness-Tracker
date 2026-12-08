@@ -55,6 +55,7 @@ describe('versioned external coaching publication', () => {
     const assessment = currentSteps?.find(step => step.id === 'assess_goals')?.instructions.join(' ')
     expect(assessment).toContain('Use the named protocol’s attempt count and scoring. Keep practice separate.')
     expect(assessment).not.toContain('best of three')
+    expect(assessment).toContain('show each observed time with its distance, units and timing method')
     expect(assessment).toContain('never score them as measured finishes')
     expect(assessment).toContain('do not merge their trends or award a cross-method personal record')
     expect(assessment).toContain('establish a new baseline or test the methods side by side')

@@ -132,7 +132,7 @@ const currentPublication = {
         ...step.instructions,
         'Use a recent comparable 1RM or labeled credible e1RM. A clean lift-specific 7–8RM is a rough heavy-load proxy, not an exact percentage. Prescribe reps separately. With no usable baseline, propose a safe submaximal assessment. Avoid max estimates from other variations or one velocity reading.',
         'For jumps log variant, warm-up, surface, rest, method and attempts. Use the named protocol’s attempt count and scoring. Keep practice separate.',
-        'For sprints record observed distance or split, units, start, timer and conditions. Label projections and never score them as measured finishes. Jumps and bar speed cannot establish sprint gains.',
+        'For sprint comparisons, show each observed time with its distance, units and timing method. Record start and conditions. Label projections and never score them as measured finishes. Jumps and bar speed cannot establish sprint gains.',
         'Keep changed or undocumented results visible and do not merge their trends or award a cross-method personal record without verifying comparability. For changed methods, establish a new baseline or test the methods side by side.',
       ],
     } : step.id === 'set_build_and_maintenance_dose' ? {
