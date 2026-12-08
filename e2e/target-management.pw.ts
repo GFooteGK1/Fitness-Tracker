@@ -87,3 +87,64 @@ test('unavailable targets retry safely on mobile and failed save preserves draft
   await expect(page.getByPlaceholder('150', { exact: true })).toHaveValue('150.5')
   await expect(page.getByPlaceholder('5.0', { exact: true })).toHaveValue('0')
 })
+
+test('Profile still saves and reloads manual weight and measurement units', async ({ page }) => {
+  const profile = {
+    user_id: owner,
+    fitness_goals: ['Strength'],
+    activity_level: 'moderately_active',
+    body_metrics: { age: 40, height_cm: 180 },
+    preferences: { units: 'metric', notifications: true, privacy_level: 'private' },
+    medical_conditions: [],
+  }
+  let profileWrites = 0
+  await page.setViewportSize({ width: 320, height: 844 })
+  await page.context().addCookies([{ name: 'sb-placeholder-auth-token',
+    value: encodeURIComponent(JSON.stringify([token, 'local-refresh-token', null, null, null])), url: origin, sameSite: 'Lax' }])
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url())
+    if (url.origin === origin && !url.pathname.startsWith('/api/')) return route.continue()
+    if (url.origin === 'https://placeholder.supabase.co') {
+      if (url.pathname === '/auth/v1/user') return json(route, { id: owner, aud: 'authenticated', role: 'authenticated', email })
+      if (url.pathname === '/rest/v1/user_profiles') {
+        return json(route, profile)
+      }
+      return json(route, [])
+    }
+    if (url.origin !== origin) return route.abort('blockedbyclient')
+    if (url.pathname === '/api/profile' && route.request().method() === 'PUT') {
+      const update = route.request().postDataJSON()
+      expect(update.body_metrics).toEqual({ age: 40, height_cm: 180, weight_kg: 80 })
+      profileWrites++
+      profile.body_metrics = update.body_metrics
+      profile.preferences = update.preferences
+      return json(route, { profile })
+    }
+    if (url.pathname === '/api/whoop/data') return json(route, { connectionStatus: 'disconnected' })
+    return route.abort('blockedbyclient')
+  })
+
+  await page.goto('/profile#measurements')
+  const measurements = page.locator('#measurements')
+  const edit = measurements.getByRole('button', { name: 'Edit measurements and units' })
+  await expect(edit).toBeVisible()
+  expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
+  await edit.click()
+  const weightInput = measurements.getByRole('spinbutton', { name: 'Weight (kg) — optional' })
+  await expect(weightInput).toHaveValue('')
+  await weightInput.fill('80')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Changes saved.' })).toBeVisible()
+
+  await page.reload()
+  await expect(measurements).toContainText('80 kg')
+
+  await edit.click()
+  await page.getByLabel('Measurement units').selectOption('imperial')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Changes saved.' })).toBeVisible()
+  await page.reload()
+  await expect(measurements).toContainText('176.4 lb')
+  expect(profileWrites).toBe(2)
+})

@@ -628,6 +628,10 @@ Food Tracking:
 └─ Integration (`app/components/FoodTrackingIntegration.tsx`)
 ```
 
+### Dated body composition and calorie comparison
+
+Web Nutrition Trends uses `BodyCompositionTrends` and the owner-authenticated `/api/body-composition` route. Dated manual weight and body-fat entries live in `body_composition_measurements`. The route joins saved meal totals by the selected local calendar dates and reads the current configured target. Unavailable dates stay separate from zero calories. Profile remains the owner of its undated measurements and unit preference. [ADR-0060](../decisions/ADR-0060-dated-body-composition.md)
+
 ### **API Routes:**
 ```
 Meal Management:
