@@ -9,6 +9,7 @@ import {
   type NutritionTarget
 } from '@/app/lib/body-composition/trends'
 import { readOwnedCurrentTargets, readStoredDecimal } from '@/app/lib/owned-nutrition-read'
+import { readWhoopCycleEnergy } from '@/app/lib/whoop/cycle-energy'
 import { formatUTCAsLocalDateInZone, getZonedDateWindow } from '@/app/lib/timezone-utils'
 
 const TABLE = 'body_composition_measurements'
@@ -204,12 +205,13 @@ export async function GET(request: Request) {
     } catch {
       return response({ error: 'Invalid date range for the selected time zone.' }, 400)
     }
-    const [entries, nutritionDays, target] = await Promise.all([
+    const [entries, nutritionDays, target, whoopEnergy] = await Promise.all([
       readEntries(db, user.id, dates[0], endDate),
       readNutritionDays(db, user.id, dates, window),
-      readTarget(db, user.id)
+      readTarget(db, user.id),
+      readWhoopCycleEnergy(db, user.id, { ...window, asOf: new Date().toISOString() })
     ])
-    const history: BodyCompositionHistory = { entries, days: nutritionDays, target }
+    const history: BodyCompositionHistory = { entries, days: nutritionDays, target, whoopEnergy }
     return response(history)
   } catch {
     return response({ error: 'Measurement history is unavailable. Try again.' }, 503)

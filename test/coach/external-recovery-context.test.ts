@@ -124,7 +124,9 @@ describe('owned SELECT-only recovery assembly', () => {
     expect(r.localDate).toBe(local); expect(r.recovery.localDayAlignment).toBe('unverified')
     expect(r.recovery.metrics.recovery.observedAt).toBeNull(); expect(r.recovery.metrics.recovery.capturedAt).toBeNull()
     expect(writes).not.toHaveBeenCalled(); expect(network).not.toHaveBeenCalled()
-    expect(traces.filter(t => t.table.startsWith('whoop_')).every(t => t.columns !== '*' && t.limit === 1)).toBe(true)
+    const whoopReads = traces.filter(t => t.table.startsWith('whoop_'))
+    expect(whoopReads.every(t => t.columns !== '*')).toBe(true)
+    expect(whoopReads.filter(t => !t.columns.split(',').includes('kilojoules')).every(t => t.limit === 1)).toBe(true)
   })
 
   it.each(['next_sync_at', 'records_synced', 'created_at', 'updated_at', 'last_sync_at', 'status', 'error_message'])('fences changed batch %s even without revision update', async key => {

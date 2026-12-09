@@ -8,6 +8,7 @@ import {
   type BodyCompositionHistory,
   type NutritionDay,
 } from '@/app/lib/body-composition/trends'
+import type { WhoopCycleEnergy } from '@/app/lib/whoop/cycle-energy'
 import { getLocalDate } from '@/app/lib/timezone-utils'
 
 const endpoint = '/api/body-composition'
@@ -292,7 +293,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
           </fieldset>
           {formError && <p role="alert" className="app-notice app-notice-error">{formError}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" disabled={saving} className="app-primary">{saving ? 'Saving…' : draft.original ? 'Save changes' : 'Save weigh-in'}</button>
+            <button type="submit" disabled={saving} className="app-primary">{saving ? 'Savingâ€¦' : draft.original ? 'Save changes' : 'Save weigh-in'}</button>
             <button type="button" disabled={saving} className="app-secondary" onClick={() => { setDraft(null); setReloadKey(key => key + 1) }}>Cancel</button>
           </div>
         </form>
@@ -315,7 +316,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
         </div>
       </div>
 
-      {state.status === 'loading' && <p role="status" className={subdued}>Loading trends…</p>}
+      {state.status === 'loading' && <p role="status" className={subdued}>Loading trendsâ€¦</p>}
       {state.status === 'failed' && (
         <div role="alert" className="app-notice app-notice-error">
           <p>Trends are unavailable.</p>
@@ -323,6 +324,45 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
         </div>
       )}
       {history && <TrendResults history={history} today={today} factor={factor} unit={unit} edit={editorOpen ? undefined : openDraft} />}
+    </section>
+  )
+}
+
+const cycleDate = new Intl.DateTimeFormat(undefined, {
+  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+})
+const wholeCalories = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })
+
+function CycleEnergy({ energy }: { energy: WhoopCycleEnergy }) {
+  return (
+    <section className="app-panel min-w-0 space-y-3 p-4" aria-labelledby="whoop-energy-heading">
+      <h3 id="whoop-energy-heading" className="text-lg font-semibold">WHOOP estimated calories burned</h3>
+      {energy.status === 'unavailable' && <p className={subdued}>WHOOP cycle energy is unavailable.</p>}
+      {energy.status === 'no_records' && <p className={subdued}>No WHOOP cycles with saved timing in this period.</p>}
+      {energy.status === 'partial' && <p className={subdued}>Some WHOOP cycle data is unavailable.</p>}
+      {energy.observedCycles !== null && energy.observedCycles > 0 && (
+        <p>{energy.scoredClosedCycles} of {energy.observedCycles} saved cycles with timing have a completed estimate in this period.</p>
+      )}
+      <p className={subdued}>WHOOP cycles can span calendar days. Wear coverage and full food intake are unknown.</p>
+      {energy.cycles.length > 0 && (
+        <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+          {[...energy.cycles].reverse().map(cycle => (
+            <li key={cycle.cycleId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2">
+              <span className={subdued}>
+                <time dateTime={cycle.startAt}>{cycleDate.format(new Date(cycle.startAt))}</time>
+                {cycle.endAt ? <> to <time dateTime={cycle.endAt}>{cycleDate.format(new Date(cycle.endAt))}</time></> : (
+                  <> · Open at last update <time dateTime={cycle.providerUpdatedAt}>{cycleDate.format(new Date(cycle.providerUpdatedAt))}</time></>
+                )}
+              </span>
+              <span className="font-semibold">
+                {cycle.estimatedKcal !== null
+                  ? wholeCalories.format(cycle.estimatedKcal) + ' kcal' + (cycle.status === 'open_at_update' ? ' so far' : '')
+                  : cycle.status === 'outside_period' ? 'Extends beyond period' : 'Estimate unavailable'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }
@@ -354,7 +394,7 @@ function TrendResults({ history, today, factor, unit, edit }: {
         </div>
         <div>
           <dt>Average logged calories</dt>
-          <dd className="font-semibold">{calories.averageLoggedCalories === null ? '—' : number.format(calories.averageLoggedCalories) + ' kcal'}</dd>
+          <dd className="font-semibold">{calories.averageLoggedCalories === null ? 'â€”' : number.format(calories.averageLoggedCalories) + ' kcal'}</dd>
         </div>
         <div>
           <dt>Logged calorie days</dt>
@@ -368,7 +408,7 @@ function TrendResults({ history, today, factor, unit, edit }: {
         )}
         {calories.withinTargetDays !== null && (
           <div>
-            <dt>Logged days within target{target.status === 'available' && ' (±' + number.format(target.tolerancePct) + '%)'}</dt>
+            <dt>Logged days within target{target.status === 'available' && ' (Â±' + number.format(target.tolerancePct) + '%)'}</dt>
             <dd className="font-semibold">{calories.withinTargetDays} of {calories.loggedDays}</dd>
           </div>
         )}
@@ -382,6 +422,8 @@ function TrendResults({ history, today, factor, unit, edit }: {
           target={target.status === 'available' ? target.calories : undefined} />
       </div>
 
+      {history.whoopEnergy && <CycleEnergy energy={history.whoopEnergy} />}
+
       <section className="app-panel space-y-3 p-4" aria-labelledby="weigh-in-history-heading">
         <h3 id="weigh-in-history-heading" className="text-lg font-semibold">Weigh-in history</h3>
         {composition.weightChangeKg !== null && composition.bodyFatChangePoints !== null && (
@@ -393,7 +435,7 @@ function TrendResults({ history, today, factor, unit, edit }: {
               <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="space-y-1">
                   <p><strong><time dateTime={entry.measuredOn}>{displayDate(entry.measuredOn, fullDate)}</time></strong></p>
-                  <p>{number.format(entry.weightKg * factor)} {unit} · {number.format(entry.bodyFatPercent)}% body fat</p>
+                  <p>{number.format(entry.weightKg * factor)} {unit} Â· {number.format(entry.bodyFatPercent)}% body fat</p>
                   <p className={subdued}>{calorieLabel(nutritionByDate.get(entry.measuredOn))}{entry.measuredOn === today && nutritionByDate.get(today)?.status === 'logged' ? ' so far' : ''}</p>
                 </div>
                 <button type="button" disabled={!edit} className="app-secondary" onClick={() => edit?.(entry)}>Edit</button>
@@ -405,7 +447,7 @@ function TrendResults({ history, today, factor, unit, edit }: {
 
       <details className="app-panel group p-4">
         <summary className="flex min-h-11 cursor-pointer items-center justify-between font-semibold">
-          <span>Daily calorie log</span><span aria-hidden="true" className="group-open:rotate-180">⌄</span>
+          <span>Daily calorie log</span><span aria-hidden="true" className="group-open:rotate-180">âŒ„</span>
         </summary>
         <table className="mt-2 w-full text-left">
           <thead><tr><th scope="col" className="py-2 pr-3">Date</th><th scope="col" className="py-2">Logged calories</th></tr></thead>

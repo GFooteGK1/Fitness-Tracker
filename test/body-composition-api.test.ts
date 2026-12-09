@@ -108,6 +108,20 @@ it('returns sorted observations and saved-calorie coverage across a named-zone D
     if (table === 'body_composition_measurements') {
       return json([row, { ...row, id: anotherId, created_at: '2026-03-09T04:14:00+00:00' }], 200, '0-1/2')
     }
+    if (table === 'whoop_cycles') {
+      const cycle = {
+        user_id: owner, cycle_id: '12', kilojoules: '8288.297', provider_timezone_offset: '-06:00',
+        provider_interval_start: '2026-03-08T04:00:00Z', provider_interval_end: '2026-03-09T03:00:00Z',
+        provider_updated_at: '2026-03-09T03:00:01Z', provider_score_state: 'SCORED',
+        timing_mapping_version: 'whoop_timing_owner_v1',
+      }
+      return json([
+        cycle,
+        { ...cycle, cycle_id: '13', kilojoules: 418.4, provider_interval_start: cycle.provider_interval_end, provider_interval_end: null },
+        { ...cycle, cycle_id: '14', kilojoules: null, provider_interval_start: '2026-03-09T03:10:00Z',
+          provider_updated_at: '2026-03-09T03:15:00Z', provider_interval_end: null, provider_score_state: 'PENDING_SCORE' },
+      ], 200, '0-2/3')
+    }
     if (table === 'meals') {
       return json([
         meal('a', '2026-03-08T05:59:00Z', '0'),
@@ -130,7 +144,20 @@ it('returns sorted observations and saved-calorie coverage across a named-zone D
     { date: '2026-03-08', calories: 280.25, status: 'partial' }
   ])
   expect(history.target).toEqual({ status: 'available', calories: 2050, tolerancePct: 0 })
-  expect([...calls.keys()].sort()).toEqual(['body_composition_measurements', 'daily_targets', 'meals'])
+  expect(history.whoopEnergy).toMatchObject({
+    status: 'available', observedCycles: 3, scoredClosedCycles: 1, deviceCoverage: 'unknown', intakeAlignment: 'unverified',
+    cycles: [
+      { cycleId: '12', status: 'closed', kilojoules: 8288.297, startAt: '2026-03-08T04:00:00Z', endAt: '2026-03-09T03:00:00Z', providerOffset: '-06:00' },
+      { cycleId: '13', status: 'open_at_update', endAt: null },
+      { cycleId: '14', status: 'missing_energy', estimatedKcal: null },
+    ],
+  })
+  expect(history.whoopEnergy?.cycles[0].estimatedKcal).toBeCloseTo(1980.95, 2)
+  expect(history.whoopEnergy?.cycles[1].estimatedKcal).toBeCloseTo(100, 8)
+  expect([...calls.keys()].sort()).toEqual(['body_composition_measurements', 'daily_targets', 'meals', 'whoop_cycles'])
+  expect(calls.get('whoop_cycles')?.getAll('provider_interval_start')).toEqual([
+    'gte.2026-02-07T06:00:00.000Z', 'lt.2026-03-09T05:00:00.000Z',
+  ])
   expect(calls.get('body_composition_measurements')?.get('order')).toBe('measured_on.desc,created_at.desc,id.desc')
   expect(calls.get('meals')?.getAll('meal_timestamp')).toEqual([
     'gte.2026-02-07T06:00:00.000Z', 'lt.2026-03-09T05:00:00.000Z'
@@ -143,6 +170,7 @@ it('keeps observations when meal data is unavailable and pages a short history r
   client(url => {
     if (url.pathname.endsWith('/meals')) return json({ code: 'unavailable' }, 503)
     if (url.pathname.endsWith('/daily_targets')) return json([])
+    if (url.pathname.endsWith('/whoop_cycles')) return json({ code: 'unavailable' }, 503)
     const offset = url.searchParams.get('offset')!
     offsets.push(offset)
     return offset === '0'
@@ -157,6 +185,27 @@ it('keeps observations when meal data is unavailable and pages a short history r
   expect(history.days).toHaveLength(90)
   expect(history.days.every(day => day.status === 'unavailable' && day.calories === null)).toBe(true)
   expect(history.target).toEqual({ status: 'not_configured' })
+  expect(history.whoopEnergy).toMatchObject({ status: 'unavailable', observedCycles: null, cycles: [] })
+})
+
+it('withholds energy outside the selected period and never returns a foreign cycle', async () => {
+  const whoop = {
+    user_id: owner, cycle_id: 99, kilojoules: 8368, provider_timezone_offset: '-06:00',
+    provider_interval_start: '2026-03-08T04:00:00Z', provider_interval_end: '2026-03-08T20:00:00Z',
+    provider_updated_at: '2026-03-08T20:01:00Z', provider_score_state: 'SCORED',
+    timing_mapping_version: 'whoop_timing_owner_v1',
+  }
+  for (const user_id of [owner, otherOwner]) {
+    client(url => url.pathname.endsWith('/whoop_cycles')
+      ? json([{ ...whoop, user_id }], 200, '0-0/1')
+      : json([], 200, '*/0'))
+    const response = await GET(read(query.replace('03-08', '03-07')))
+    expect(response.status).toBe(200)
+    const history: BodyCompositionHistory = await response.json()
+    expect(history.whoopEnergy).toMatchObject(user_id === owner
+      ? { scoredClosedCycles: 0, cycles: [{ status: 'outside_period', estimatedKcal: null, kilojoules: null }] }
+      : { status: 'unavailable', cycles: [] })
+  }
 })
 
 it('fails closed on a cross-owner observation and on malformed source coverage', async () => {

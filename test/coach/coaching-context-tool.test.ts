@@ -35,6 +35,25 @@ describe('unwired coaching MCP tool adapter with synthetic verified-identity fix
     expect(db.auth.getUser).toHaveBeenCalledTimes(1)
   })
 
+  it('returns bounded descriptive WHOOP energy through the owner-scoped MCP read', async () => {
+    const rows = contextRows()
+    Object.assign(rows.whoop_cycles[0], {
+      kilojoules: 8368, provider_interval_start: '2026-10-17T10:00:00.000Z',
+      provider_interval_end: '2026-10-18T10:00:00.000Z', provider_updated_at: '2026-10-18T11:00:00.000Z',
+      provider_timezone_offset: '-05:00', provider_score_state: 'SCORED', timing_mapping_version: 'whoop_timing_owner_v1',
+    })
+    const { db, writes } = contextClient(rows)
+    const tool = createCoachingContextTool(async () => ({ principal: principal(), db }), policy)
+    const { structuredContent: { context } } = await tool.call({ tzOffset: 300, days: 7 })
+    expect(context.whoopEnergy).toMatchObject({
+      status: 'available', observedCycles: 1, scoredClosedCycles: 1, intakeAlignment: 'unverified',
+      cycles: [{ cycleId: '12', estimatedKcal: 2000, status: 'closed' }],
+    })
+    expect(context.whoopEnergy.interpretation).toContain('Do not infer a surplus or deficit')
+    expect(context.recovery.metrics.strain.record).toMatchObject({ strain: 3 })
+    expect(writes).not.toHaveBeenCalled()
+  })
+
   it('delivers saved high-low prose and five-day availability unchanged with intent missing and no event date', async () => {
     expect(parseReviewedConstraintMemory(highLowConstraints)).toEqual(highLowConstraints)
     expect(parseReviewedScheduleMemory(highLowSchedule)).toEqual(highLowSchedule)
