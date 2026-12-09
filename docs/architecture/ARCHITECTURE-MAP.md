@@ -1,5 +1,10 @@
 # SociusFit Architecture Map
 
+Nutrition Trends and the owner coaching reader share the WHOOP cycle energy
+projection in app/lib/whoop/cycle-energy.ts. It reads versioned physiological
+cycles and derives kcal from stored kJ. Calendar-day nutrition and dated
+weigh-ins retain their own time bases. See [ADR-0061](../decisions/ADR-0061-whoop-cycle-energy.md).
+
 ADR-0058 defines the AI Ops Center source for authenticated MCP workout creates.
 SociusFit compares the frozen intent, receipt and immutable revisions locally.
 The proposed private journal exposes outcome and timing through a scoped replay

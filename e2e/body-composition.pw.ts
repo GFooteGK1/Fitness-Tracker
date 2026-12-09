@@ -69,7 +69,16 @@ async function installNutritionFixture(page: Page, firstCreateResponse?: (route:
         const days = daysEndingOn(read.endDate!, Number(read.days))
         const dates = new Set(days.map(day => day.date))
         return json(route, { entries: entries.filter(entry => dates.has(entry.measuredOn)), days,
-          target: { status: 'available', calories: dailyTargets.targetCalories, tolerancePct: dailyTargets.tolerancePct } })
+          target: { status: 'available', calories: dailyTargets.targetCalories, tolerancePct: dailyTargets.tolerancePct },
+          whoopEnergy: {
+            source: 'WHOOP', status: 'available', observedCycles: 3, scoredClosedCycles: 1,
+            cycles: [
+              { cycleId: '101', startAt: '2026-12-05T10:00:00Z', endAt: '2026-12-06T10:00:00Z', status: 'closed', estimatedKcal: 1981 },
+              { cycleId: '102', startAt: '2026-12-06T10:00:00Z', endAt: '2026-12-07T10:00:00Z', status: 'missing_energy', estimatedKcal: null },
+              { cycleId: '103', startAt: '2026-12-07T10:00:00Z', endAt: null, providerUpdatedAt: '2026-12-07T20:00:00Z', status: 'open_at_update', estimatedKcal: 1520 },
+            ],
+          },
+        })
       }
       expect(['POST', 'PATCH']).toContain(method)
       const payload: Submission = request.postDataJSON()
@@ -147,6 +156,12 @@ test('Nutrition saves dated weigh-ins, reads them back and preserves calorie cov
   await expect(readout('Average logged calories')).toContainText('2,000 kcal')
   await expect(readout('Current daily calorie target')).toContainText('2,150 kcal')
   await expect(readout('Logged calorie days')).toHaveText('2 of 29')
+  const whoop = page.getByRole('region', { name: 'WHOOP estimated calories burned' })
+  await expect(whoop).toContainText('1 of 3 saved cycles with timing')
+  await expect(whoop.getByText('1,981 kcal', { exact: true })).toBeVisible()
+  await expect(whoop.getByText('1,520 kcal so far', { exact: true })).toBeVisible()
+  await expect(whoop.getByText(/Open at last update/)).toBeVisible()
+  await expect(whoop.getByText('Estimate unavailable', { exact: true })).toBeVisible()
   await page.getByText('Daily calorie log', { exact: true }).click()
   await expect(page.getByRole('cell', { name: 'No meals logged', exact: true }).first()).toBeVisible()
 

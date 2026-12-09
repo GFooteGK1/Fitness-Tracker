@@ -1,3 +1,4 @@
+import type { WhoopCycleEnergy } from '../whoop/cycle-energy'
 import { isWithinTolerance } from '../adherence-calculator'
 
 export type BodyCompositionEntry = {
@@ -22,6 +23,7 @@ export type BodyCompositionHistory = {
   entries: BodyCompositionEntry[]
   days: NutritionDay[]
   target: NutritionTarget
+  whoopEnergy?: WhoopCycleEnergy
 }
 
 type MealCalories = { date: string; calories: number | null; needsReview?: boolean }

@@ -93,6 +93,9 @@ beforeAll(async () => {
   `)
   await db.exec(sqlFile('supabase/migrations/20261019154246_owner_whoop_provider_timing_nullable.sql'))
   await db.exec(sqlFile('supabase/migrations/20261121195138_protect_whoop_provider_version.sql'))
+  await db.exec('ALTER TABLE public.whoop_cycles ADD COLUMN kilojoules integer')
+  await db.query('INSERT INTO public.whoop_cycles(user_id, cycle_id, kilojoules) VALUES ($1, 99, 1240)', ['33333333-3333-4333-8333-333333333333'])
+  await db.exec(sqlFile('supabase/migrations/20261209003416_preserve_whoop_cycle_energy_precision.sql'))
 }, 30_000)
 
 beforeEach(async () => { await db.exec('BEGIN') })
@@ -124,6 +127,47 @@ describe('WHOOP provider version fence in PostgreSQL', () => {
 
     expect(await store(domain, syntheticTimingOwner, 75, { version: later })).toEqual([seed])
     expect(await read(domain, syntheticTimingOwner)).toEqual([{ id: seed.id, metric: 75, version: later }])
+  })
+
+  it('preserves fractional cycle energy and boundaries across replay and a later correction', async () => {
+    const owner = syntheticTimingOwner
+    const start = '2026-11-20T23:30:00.000Z'
+    const end = '2026-11-21T06:25:00.000Z'
+    const upsert = (version: string, energy: string, closed: string | null) => db.query(
+      "INSERT INTO public.whoop_cycles(user_id, cycle_id, kilojoules, provider_interval_start, provider_interval_end," +
+      " provider_updated_at, provider_timezone_offset, provider_score_state, timing_mapping_version)" +
+      " VALUES ($1, 42, $2, $3, $4, $5, '-06:00', 'SCORED', $6)" +
+      " ON CONFLICT(user_id, cycle_id) DO UPDATE SET kilojoules=EXCLUDED.kilojoules," +
+      " provider_interval_end=EXCLUDED.provider_interval_end, provider_updated_at=EXCLUDED.provider_updated_at RETURNING id",
+      [owner, energy, start, closed, version, timingMapping],
+    )
+    const [opened] = (await upsert(current, '3456.251', null)).rows
+    expect((await upsert(current, '5000.25', end)).rows).toEqual([])
+    expect((await upsert(later, '8288.297', end)).rows).toEqual([opened])
+    expect((await upsert(earlier, '123.25', null)).rows).toEqual([])
+    expect((await db.query("SELECT kilojoules::text FROM public.whoop_cycles WHERE cycle_id=99")).rows).toEqual([{ kilojoules: '1240' }])
+    await db.exec('SET LOCAL ROLE authenticated')
+    await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [owner])
+    expect((await db.query(
+      'SELECT cycle_id, kilojoules::text, provider_interval_end IS NOT NULL AS closed FROM public.whoop_cycles ORDER BY cycle_id',
+    )).rows).toEqual([
+      { cycle_id: 42, kilojoules: '8288.297', closed: true },
+    ])
+    await db.query("SELECT set_config('request.jwt.claim.sub',$1,true)", [syntheticOther])
+    expect((await db.query('SELECT kilojoules FROM public.whoop_cycles')).rows).toEqual([])
+  })
+
+  it('fills only missing energy on a same-version replay with matching cycle timing', async () => {
+    await db.query(`INSERT INTO public.whoop_cycles(user_id, cycle_id, strain, provider_score_state,
+      provider_updated_at, provider_interval_start, provider_timezone_offset, timing_mapping_version)
+      VALUES ($1, 42, 12.5, 'SCORED', $2, '2026-11-21T05:00:00Z', '-06:00', $3)`,
+    [syntheticTimingOwner, current, timingMapping])
+    const replay = "UPDATE public.whoop_cycles SET kilojoules=3456.251, strain=3 WHERE cycle_id=42"
+    expect((await db.query(replay.replace('strain=3', "provider_interval_end='2026-11-21T06:00:00Z'"))).affectedRows).toBe(0)
+    expect((await db.query(replay)).affectedRows).toBe(1)
+    expect((await db.query(replay.replace('3456.251', '1000'))).affectedRows).toBe(0)
+    expect((await db.query('SELECT kilojoules::text, strain::text FROM public.whoop_cycles WHERE cycle_id=42')).rows)
+      .toEqual([{ kilojoules: '3456.251', strain: '12.5' }])
   })
 
   it('preserves legacy unversioned behavior and scopes the fence to the retained owner timing marker', async () => {

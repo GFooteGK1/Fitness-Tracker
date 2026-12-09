@@ -367,13 +367,14 @@ function transformCycleData(userId: string, apiData: any): Partial<WhoopCycle> {
   try {
     // Validate cycle_id is a positive integer
     assertValidWhoopIdentifier(apiData.id, 'cycle');
+    const energy = apiData.score_state === 'SCORED' ? apiData.score?.kilojoule : null;
 
     return {
       user_id: userId,
       cycle_id: apiData.id,
       date: extractDateFromTimestamp(apiData.created_at),
       strain: apiData.score?.strain ?? null,
-      kilojoules: apiData.score?.kilojoule ?? null,
+      kilojoules: typeof energy === 'number' && Number.isFinite(energy) && energy >= 0 ? energy : null,
       average_heart_rate: apiData.score?.average_heart_rate ?? null,
       max_heart_rate: apiData.score?.max_heart_rate ?? null,
     };

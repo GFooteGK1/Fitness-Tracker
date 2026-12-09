@@ -4,7 +4,7 @@ const object = (value: unknown): value is Row => Boolean(value && typeof value =
 const uuid = (value: unknown): value is string => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 const cycleId = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
-const offset = (value: unknown): value is string => typeof value === 'string' && value !== '-00:00'
+export const isWhoopProviderOffset = (value: unknown): value is string => typeof value === 'string' && value !== '-00:00'
   && /^[+-](?:0\d|1[0-3]):[0-5]\d$|^[+-]14:00$/.test(value)
 
 function validScoredPayload(kind: TimingKind, payload: Row): boolean {
@@ -21,12 +21,12 @@ function validScoredPayload(kind: TimingKind, payload: Row): boolean {
 }
 
 /** Do not truncate microseconds or accept Date.parse's calendar normalization. */
-function instant(value: unknown): { raw: string; us: bigint } | null {
+export function parseWhoopProviderInstant(value: unknown): { raw: string; us: bigint } | null {
   if (typeof value !== 'string') return null
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})$/.exec(value)
   // PostgreSQL has no ISO year zero, even though JavaScript Date accepts it.
   if (!m || m[1].startsWith('0000-') || Number(m[2]) > 23 || Number(m[3]) > 59 || Number(m[4]) > 59
-    || (m[6] !== 'Z' && !offset(m[6]))) return null
+    || (m[6] !== 'Z' && !isWhoopProviderOffset(m[6]))) return null
   const date = Date.parse(`${m[1]}T00:00:00Z`)
   if (!Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== m[1]) return null
   const whole = Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}${m[6]}`)
@@ -49,13 +49,14 @@ export function projectProviderTiming(kind: TimingKind, payload: unknown, legacy
   // A malformed scored record cannot reserve a version that would block the
   // complete payload with the same provider timestamp on a later fetch.
   if (payload.score_state === 'SCORED' && !validScoredPayload(kind, payload)) return null
-  const created = instant(payload.created_at), updated = instant(payload.updated_at), ingested = instant(ingestedAt)
+  const created = parseWhoopProviderInstant(payload.created_at), updated = parseWhoopProviderInstant(payload.updated_at)
+  const ingested = parseWhoopProviderInstant(ingestedAt)
   if (!created || !updated || !ingested || updated.us < created.us || updated.us > ingested.us) return null
-  const start = kind === 'recovery' ? null : instant(payload.start)
+  const start = kind === 'recovery' ? null : parseWhoopProviderInstant(payload.start)
   const openCycle = kind === 'cycle' && payload.end == null
-  const end = kind === 'recovery' || openCycle ? null : instant(payload.end)
+  const end = kind === 'recovery' || openCycle ? null : parseWhoopProviderInstant(payload.end)
   const timezoneOffset = payload.timezone_offset === 'Z' ? '+00:00' : payload.timezone_offset
-  if (kind !== 'recovery' && (!start || !offset(timezoneOffset) || start.us > ingested.us
+  if (kind !== 'recovery' && (!start || !isWhoopProviderOffset(timezoneOffset) || start.us > ingested.us
     || (!end && !openCycle)
     || (end && (end.us < start.us || end.us > ingested.us)))) return null
   const recoveryScore = kind === 'recovery' && payload.score_state === 'SCORED' && object(payload.score)

@@ -65,7 +65,10 @@ describe('retained WHOOP timing facts without measurement-freshness claims', () 
     for (const metric of Object.values(r.metrics)) expect(metric).toMatchObject({ usableAsCurrent: false, observedAt: null,
       capturedAt: null, measurementAgeMs: null, sourceDateBasis: 'UTC', measurementTimingStatus: 'unrecorded' })
     expect(r.localDayAlignment).toBe('unverified'); expect(r.batch.schedulerExecutionVerified).toBe(false)
-    for (const trace of traces.filter(t => ['whoop_recovery', 'whoop_sleep', 'whoop_cycles'].includes(t.table))) {
+    const recoveryReads = traces.filter(t => ['whoop_recovery', 'whoop_sleep', 'whoop_cycles'].includes(t.table)
+      && !t.columns.split(',').includes('kilojoules'))
+    expect(recoveryReads).toHaveLength(6)
+    for (const trace of recoveryReads) {
       for (const column of columns) expect(trace.columns.split(',')).toContain(column)
       expect(trace.limit).toBe(1)
     }
