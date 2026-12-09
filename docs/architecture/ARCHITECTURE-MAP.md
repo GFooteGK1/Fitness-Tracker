@@ -94,6 +94,12 @@ have distinct acceptance gates; neither follows merely from synthetic tests.
 `get_coaching_context` exposes factual owner context through MCP; the cookie
 context route shares that reader. `get_coaching_reference` adds a versioned,
 repository-backed qualitative playbook and a small pointer in factual context.
+`get_monthly_training_review` reads the authenticated athlete's local calendar
+month. It reports follow-through for accepted training sessions and logged
+resistance sets and reps by muscle and week. The report preserves partial
+weeks, missing evidence and unknown logging coverage. Its population reference
+describes logged exposure and cannot establish individual progress. Both
+readers use the existing owner-scoped database client.
 [ADR-0053](../decisions/ADR-0053-chat-coaching-profile-updates.md) adds a gated
 chat read and save for goals, training restrictions, equipment and movement
 preferences. The authenticated owner saves one declaration at its reviewed

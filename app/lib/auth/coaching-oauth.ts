@@ -12,6 +12,16 @@ export interface CoachingOAuthConfig extends ContextToolPolicy {
 }
 const unavailable = () => new CoachingContextError(503, 'Socius connection is not configured')
 const unauthorized = () => new CoachingContextError(401, 'Socius connection authorization required')
+const productionSupabaseOrigin = 'https://auolnfwetmfcwhtvakzy.supabase.co'
+const monthlyQualificationProject = 'prj_5jRJfMjTjvzKYdZnYZA3dxtnbe5f'
+const monthlyQualificationSupabaseOrigin = 'https://rwcbrkirzwjrfrvmfvxk.supabase.co'
+
+export function isMonthlyReviewStaging(env: Record<string, string | undefined> = process.env) {
+  return env.VERCEL_PROJECT_ID === monthlyQualificationProject
+    && env.VERCEL_ENV === 'preview'
+    && env.NEXT_PUBLIC_SUPABASE_URL === monthlyQualificationSupabaseOrigin
+}
+
 export type CoachingOAuthDiscovery = Pick<CoachingOAuthConfig, 'origin' | 'supabaseUrl' | 'issuer' | 'resource' | 'resourceMetadataUrl'>
 
 /** Public protocol discovery needs no client credential or callback. This avoids
@@ -21,9 +31,13 @@ export type CoachingOAuthDiscovery = Pick<CoachingOAuthConfig, 'origin' | 'supab
 export function coachingOAuthDiscovery(env: Record<string, string | undefined> = process.env): CoachingOAuthDiscovery {
   if (env.SOCIUS_MCP_ENABLED !== 'true') throw unavailable()
   try {
-    const origin = new URL(env.SOCIUS_MCP_ORIGIN ?? ''), supabase = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? '')
+    const qualification = env.VERCEL_PROJECT_ID === monthlyQualificationProject
+    if (qualification && (!isMonthlyReviewStaging(env) || !env.VERCEL_BRANCH_URL?.endsWith('.vercel.app'))) throw unavailable()
+    const expectedSupabaseOrigin = qualification ? monthlyQualificationSupabaseOrigin : productionSupabaseOrigin
+    const origin = new URL(qualification ? `https://${env.VERCEL_BRANCH_URL}` : env.SOCIUS_MCP_ORIGIN ?? '')
+    const supabase = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? '')
     if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash
-      || supabase.origin !== 'https://auolnfwetmfcwhtvakzy.supabase.co' || supabase.username || supabase.password || supabase.pathname !== '/' || supabase.search || supabase.hash) throw unavailable()
+      || supabase.origin !== expectedSupabaseOrigin || supabase.username || supabase.password || supabase.pathname !== '/' || supabase.search || supabase.hash) throw unavailable()
     return { origin: origin.origin, supabaseUrl: supabase.origin, issuer: `${supabase.origin}/auth/v1`,
       resource: `${origin.origin}/api/mcp`, resourceMetadataUrl: `${origin.origin}/.well-known/oauth-protected-resource/api/mcp` }
   } catch { throw unavailable() }
