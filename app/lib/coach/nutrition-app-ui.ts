@@ -2,6 +2,10 @@ export const nutritionStyles = String.raw`
     #nutrition-card { margin-top: .9rem; }
     #nutrition-card .socius-card-body { display: grid; gap: .65rem; }
     #nutrition-progress, #nutrition-week-progress { display: grid; gap: .85rem; margin-block: .35rem; }
+    #nutrition-saved-signals { margin-top: .65rem; }
+    #nutrition-saved-signals .socius-card-body { gap: .9rem; }
+    #nutrition-saved-signals section { min-width: 0; overflow-wrap: anywhere; }
+    #nutrition-saved-signals p { margin-block: .25rem 0; }
     .nutrition-macro { display: grid; min-width: 0; gap: .25rem; }
     .nutrition-macro progress {
       width: 100%;
@@ -42,6 +46,21 @@ export const nutritionCardMarkup = String.raw`
           <p id="nutrition-week-target-note" class="muted" hidden></p>
         </div>
       </details>
+      <div id="nutrition-saved-signals" class="socius-card">
+        <div class="socius-card-body">
+          <section aria-labelledby="nutrition-measurement-heading">
+            <h2 id="nutrition-measurement-heading">Latest saved body composition</h2>
+            <p id="nutrition-measurement-values"></p>
+            <p id="nutrition-measurement-source" class="muted" hidden></p>
+          </section>
+          <section aria-labelledby="nutrition-cycle-heading">
+            <h2 id="nutrition-cycle-heading">WHOOP estimated calories burned</h2>
+            <p id="nutrition-cycle-estimate"></p>
+            <p id="nutrition-cycle-interval" class="muted" hidden></p>
+            <p id="nutrition-cycle-update" class="muted" hidden></p>
+          </section>
+        </div>
+      </div>
     </div>
 `
 
@@ -162,6 +181,43 @@ export const nutritionRendererScript = String.raw`
             document.getElementById('nutrition-week-progress').replaceChildren();
           }
         }
+        const measurement = nutrition.measurement;
+        const measuredDay = new Date(measurement?.measuredOn + 'T12:00:00Z');
+        const hasMeasurement = measurement?.status === 'available' && Number.isFinite(measuredDay.valueOf())
+          && measuredDay.toISOString().slice(0, 10) === measurement.measuredOn
+          && Number.isFinite(measurement.weightKg) && measurement.weightKg >= 20 && measurement.weightKg <= 500
+          && Number.isFinite(measurement.bodyFatPercent) && measurement.bodyFatPercent > 0 && measurement.bodyFatPercent < 100;
+        const formatMeasurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+        setText('nutrition-measurement-values', hasMeasurement
+          ? formatMeasurement.format(measurement.weightKg) + ' kg weight · '
+            + formatMeasurement.format(measurement.bodyFatPercent) + '% body fat'
+          : measurement?.status === 'no_records' ? 'No saved weigh-in.' : 'Saved body composition is unavailable.');
+        setText('nutrition-measurement-source', hasMeasurement ? 'Self-reported · ' + new Intl.DateTimeFormat(undefined, {
+          dateStyle: 'medium', timeZone: 'UTC',
+        }).format(measuredDay) : '');
+
+        const cycle = nutrition.whoopCycle;
+        const cycleStart = new Date(cycle?.startAt);
+        const cycleEnd = new Date(cycle?.endAt ?? NaN);
+        const cycleUpdate = new Date(cycle?.providerUpdatedAt);
+        const hasTiming = ['closed', 'open_at_update', 'missing_energy'].includes(cycle?.status)
+          && Number.isFinite(cycleStart.valueOf()) && Number.isFinite(cycleUpdate.valueOf())
+          && (cycle?.endAt === null || Number.isFinite(cycleEnd.valueOf()) && cycleEnd > cycleStart);
+        const hasEstimate = hasTiming && (cycle.status === 'closed' && cycle.endAt !== null
+          || cycle.status === 'open_at_update' && cycle.endAt === null)
+          && Number.isFinite(cycle.estimatedKcal) && cycle.estimatedKcal >= 0;
+        const wholeKcal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+        setText('nutrition-cycle-estimate', hasEstimate
+          ? wholeKcal.format(cycle.estimatedKcal) + ' kcal' + (cycle.status === 'open_at_update' ? ' so far' : '')
+          : cycle?.status === 'no_records' ? 'No timed WHOOP cycle saved in the past 30 days.'
+            : 'WHOOP cycle energy is unavailable.');
+        const formatCycleTime = new Intl.DateTimeFormat(undefined, {
+          month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: nutrition.timezone,
+        });
+        setText('nutrition-cycle-interval', hasTiming ? 'Cycle started ' + formatCycleTime.format(cycleStart)
+          + (cycle.endAt === null ? ' · Open at last update' : ' · Ended ' + formatCycleTime.format(cycleEnd)) : '');
+        setText('nutrition-cycle-update', hasTiming ? 'Last WHOOP update ' + formatCycleTime.format(cycleUpdate)
+          + (cycle.stale === true ? ' · Over 24 hours ago' : '') : '');
         document.getElementById('nutrition-card').hidden = false;
       }
 `

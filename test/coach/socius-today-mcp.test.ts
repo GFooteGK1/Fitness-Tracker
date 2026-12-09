@@ -385,6 +385,16 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       data.daily_targets = [{
         target_protein: 200, target_carbs: 250, target_fat: 70, target_calories: 2430, tolerance_pct: 5,
       }]
+      data.body_composition_measurements = [
+        { id: 'private-composition-id', measured_on: '2026-11-24', created_at: '2026-11-24T17:00:00.000Z',
+          weight_kg: 80.77, body_fat_percent: 18.95 },
+      ]
+      data.whoop_cycles = [
+        { cycle_id: '812447', kilojoules: 8288.297, provider_score_state: 'SCORED',
+          timing_mapping_version: 'whoop_timing_owner_v1', provider_timezone_offset: '-06:00',
+          provider_interval_start: '2026-11-24T11:00:00.000Z', provider_interval_end: '2026-11-25T11:00:00.000Z',
+          provider_updated_at: '2026-11-25T12:00:00.000Z' },
+      ]
       data.meals = [
         meal('sunday', '2026-11-23T05:59:59.999Z', 500),
         meal('monday', '2026-11-23T06:00:00.000Z', 200),
@@ -399,11 +409,14 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       expect(response.isError).not.toBe(true)
       expect(response._meta).toMatchObject({ nutrition: {
         date: '2026-11-25', totals: { protein: 250 }, targets: { protein: 200 },
+        measurement: { status: 'available', measuredOn: '2026-11-24', weightKg: 80.77, bodyFatPercent: 18.95 },
+        whoopCycle: { status: 'closed', estimatedKcal: 1981, stale: false },
         weekToDate: { startDate: '2026-11-23', endDate: '2026-11-25', days: 3, loggedDays: 2,
           mealStatus: 'available', totals: { protein: 450, carbs: 100, fat: 40, calories: 1600 },
           targetStatus: 'available', targets: { protein: 600, carbs: 750, fat: 210, calories: 7290 } },
       } })
-      expect(JSON.stringify(response.content)).not.toContain('450')
+      expect(JSON.stringify(response.content)).not.toMatch(/450|1981|80.77|18.95/)
+      expect(JSON.stringify(response._meta)).not.toMatch(/private-composition-id|812447|8288.297/)
       expect(response.structuredContent).toBeUndefined()
       expect(JSON.stringify(response._meta)).not.toContain(owner)
       rows.meals[1].total_protein = 225

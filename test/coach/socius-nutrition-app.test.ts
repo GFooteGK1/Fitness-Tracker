@@ -20,6 +20,18 @@ const meal = (index: number, timestamp = start, subject = owner) => ({
   user_id: subject, meal_timestamp: timestamp, items: [], ...macroRow,
 })
 
+const measured = {
+  id: 'private-measurement-id', user_id: owner, measured_on: '2026-10-31',
+  created_at: '2026-11-01T04:00:00Z', weight_kg: '81.25', body_fat_percent: '19.41',
+}
+const cycle = {
+  cycle_id: '999991', user_id: owner, kilojoules: '8288.297',
+  provider_score_state: 'SCORED', timing_mapping_version: 'whoop_timing_owner_v1',
+  provider_interval_start: '2026-10-31T10:00:00.000Z',
+  provider_interval_end: '2026-11-01T10:00:00.000Z',
+  provider_updated_at: '2026-11-01T11:00:00.000Z', provider_timezone_offset: '-05:00',
+}
+
 function fixture(options: {
   targets?: typeof target[]
   brokenTable?: string
@@ -31,6 +43,8 @@ function fixture(options: {
   limitedWindowStart?: string
 } = {}) {
   const meals: Array<Record<string, unknown>> = []
+  const measurements: Array<Record<string, unknown>> = []
+  const cycles: Array<Record<string, unknown>> = []
   const mealWindows: Array<{ start: string; end: string }> = []
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     expect(init?.method).toBe('GET')
@@ -40,6 +54,25 @@ function fixture(options: {
     if (options.brokenTable === table) return Response.json({ message: 'private provider error' }, { status: 503 })
     const belongs = (row: { user_id?: unknown }) => options.bypassOwner || row.user_id === owner
     if (table === 'daily_targets') return Response.json((options.targets ?? [target]).filter(belongs))
+    if (table === 'body_composition_measurements') {
+      expect(url.searchParams.get('select')).toBe('user_id,measured_on,weight_kg,body_fat_percent')
+      expect(url.searchParams.get('order')).toBe('measured_on.desc,created_at.desc,id.desc')
+      expect(url.searchParams.get('limit')).toBe('1')
+      const until = url.searchParams.get('measured_on')?.slice(4) ?? ''
+      const rows = measurements.filter(row => belongs(row) && String(row.measured_on) <= until)
+        .sort((a, b) => String(b.measured_on).localeCompare(String(a.measured_on)) ||
+          String(b.created_at).localeCompare(String(a.created_at)) || String(b.id).localeCompare(String(a.id)))
+      return Response.json(rows.slice(0, 1))
+    }
+    if (table === 'whoop_cycles') {
+      const bounds = url.searchParams.getAll('provider_interval_start')
+      expect(bounds).toHaveLength(2)
+      const [from, until] = bounds.map(bound => Date.parse(bound.slice(bound.indexOf('.') + 1)))
+      const rows = cycles.filter(row => belongs(row) && Date.parse(String(row.provider_interval_start)) >= from
+        && Date.parse(String(row.provider_interval_start)) < until)
+        .sort((a, b) => Date.parse(String(a.provider_interval_start)) - Date.parse(String(b.provider_interval_start)))
+      return Response.json(rows, { headers: { 'Content-Range': rows.length ? '0-' + (rows.length - 1) + '/' + rows.length : '*/0' } })
+    }
     expect(table).toBe('meals')
     expect(url.searchParams.get('select')).toBe('id,user_id,meal_timestamp,total_protein,total_carbs,total_fat,total_calories')
     expect(url.searchParams.get('order')).toBe('meal_timestamp.desc,id.desc')
@@ -68,19 +101,20 @@ function fixture(options: {
     from: rest.from.bind(rest) } as unknown as SupabaseClient
   const tool = createSociusNutritionTool(async () => ({ db,
     principal: { ...policy, subject: owner, role: 'authenticated', expiresAt: Date.now() + 60_000 } }), policy)
-  return { meals, mealWindows, fetch, tool }
+  return { meals, measurements, cycles, mealWindows, fetch, tool }
 }
 
 describe('SociusFit Nutrition tab', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(now) })
   afterEach(() => { vi.useRealTimers(); document.body.replaceChildren() })
 
-  it('reads the athlete’s local date, counts canonical rows after logging or correction, and excludes other days and owners', async () => {
+  it('reads the athleteâ€™s local date, counts canonical rows after logging or correction, and excludes other days and owners', async () => {
     const { meals, mealWindows, tool } = fixture()
     meals.push(meal(1, '2026-11-01T04:59:59.999Z'), meal(2, end), meal(3, start, other))
     expect(sociusNutritionTool._meta.ui.visibility).toEqual(['app'])
     expect((await tool.call({ timezone }))._meta.nutrition).toEqual({
       date: '2026-11-01', timezone,
+      measurement: { status: 'no_records' }, whoopCycle: { status: 'no_records' },
       readAt: now, mealStatus: 'no_records', mealCount: 0,
       totals: { protein: 0, carbs: 0, fat: 0, calories: 0 },
       targetStatus: 'available', targets: { protein: 100, carbs: 200, fat: 50, calories: 1650 },
@@ -104,6 +138,72 @@ describe('SociusFit Nutrition tab', () => {
     })
     expect(JSON.stringify(corrected)).not.toContain(owner)
     expect(JSON.stringify(corrected.content)).not.toMatch(/45|600|1650/)
+  })
+
+  it('renders a dated measurement and the latest closed estimate separately from intake', async () => {
+    const { tool, meals, measurements, cycles } = fixture()
+    meals.push(meal(1))
+    measurements.push(measured, { ...measured, created_at: '2026-11-01T04:01:00Z', weight_kg: '80.77', body_fat_percent: '18.95' },
+      { ...measured, measured_on: '2026-11-02', weight_kg: '300' },
+      { ...measured, user_id: other, measured_on: '2026-11-01', weight_kg: '450' })
+    cycles.push(cycle, { ...cycle, user_id: other, kilojoules: '3333' })
+    const result = await tool.call({ timezone })
+    expect(result._meta.nutrition.measurement).toEqual({ status: 'available', measuredOn: '2026-10-31', weightKg: 80.77, bodyFatPercent: 18.95 })
+    expect(result._meta.nutrition.whoopCycle).toEqual({ status: 'closed', estimatedKcal: 1981,
+      startAt: cycle.provider_interval_start, endAt: cycle.provider_interval_end, providerUpdatedAt: cycle.provider_updated_at,
+      stale: false })
+    expect(JSON.stringify(result.content)).not.toMatch(/1981|80.77|18.95/)
+    expect(JSON.stringify(result._meta)).not.toMatch(/private-measurement-id|999991|8288.297/)
+    expect(JSON.stringify(result._meta)).not.toContain(owner)
+    document.body.innerHTML = nutritionCardMarkup
+    const render = new Function('document', nutritionRendererScript + '\nreturn renderNutrition;')(document)
+    render(result._meta.nutrition)
+    expect(document.getElementById('nutrition-measurement-source')?.textContent).toMatch(/Self-reported.*Oct 31/)
+    expect(document.getElementById('nutrition-cycle-estimate')?.textContent).toBe('1,981 kcal')
+    expect(document.getElementById('nutrition-cycle-interval')?.textContent).toMatch(/Cycle started .* Ended/)
+    expect(document.getElementById('nutrition-progress')?.textContent).toContain('290 kcal logged')
+    expect(document.getElementById('nutrition-progress')?.textContent).not.toContain('1,981')
+  })
+
+  it('renders a stale open zero and then clears it when the latest cycle has missing energy', async () => {
+    const { tool, cycles } = fixture()
+    cycles.push({ ...cycle, provider_interval_end: null, provider_updated_at: '2026-10-31T12:00:00.000Z', kilojoules: '0' })
+    document.body.innerHTML = nutritionCardMarkup
+    const render = new Function('document', nutritionRendererScript + '\nreturn renderNutrition;')(document)
+    const result = await tool.call({ timezone })
+    expect(result._meta.nutrition.measurement).toEqual({ status: 'no_records' })
+    expect(result._meta.nutrition.whoopCycle).toMatchObject({ status: 'open_at_update', estimatedKcal: 0, stale: true })
+    render(result._meta.nutrition)
+    expect(document.getElementById('nutrition-cycle-estimate')?.textContent).toBe('0 kcal so far')
+    expect(document.getElementById('nutrition-cycle-interval')?.textContent).toContain('Open at last update')
+    expect(document.getElementById('nutrition-cycle-update')?.textContent).toContain('Over 24 hours ago')
+
+    cycles.push({ ...cycle, cycle_id: '999992', provider_interval_start: '2026-11-01T10:00:00.000Z',
+      provider_interval_end: null, provider_score_state: 'PENDING_SCORE', kilojoules: null })
+    const next = await tool.call({ timezone })
+    expect(next._meta.nutrition.whoopCycle).toMatchObject({ status: 'missing_energy', estimatedKcal: null, stale: false })
+    render(next._meta.nutrition)
+    expect(document.getElementById('nutrition-cycle-estimate')?.textContent).toBe('WHOOP cycle energy is unavailable.')
+    expect(document.getElementById('nutrition-cycle-update')?.textContent).not.toContain('Over 24 hours ago')
+  })
+
+  it('isolates a failed source and withholds unexpected foreign readings', async () => {
+    const foreign = fixture({ bypassOwner: true })
+    foreign.measurements.push({ ...measured, user_id: other })
+    foreign.cycles.push({ ...cycle, user_id: other })
+    expect((await foreign.tool.call({ timezone }))._meta.nutrition).toMatchObject({
+      measurement: { status: 'unavailable' }, whoopCycle: { status: 'unavailable' }, mealStatus: 'no_records',
+    })
+    const missingScale = fixture({ brokenTable: 'body_composition_measurements' })
+    missingScale.cycles.push(cycle)
+    expect((await missingScale.tool.call({ timezone }))._meta.nutrition).toMatchObject({
+      measurement: { status: 'unavailable' }, whoopCycle: { status: 'closed', estimatedKcal: 1981 },
+    })
+    const missingWhoop = fixture({ brokenTable: 'whoop_cycles' })
+    missingWhoop.measurements.push(measured)
+    expect((await missingWhoop.tool.call({ timezone }))._meta.nutrition).toMatchObject({
+      measurement: { status: 'available', weightKg: 81.25 }, whoopCycle: { status: 'unavailable' },
+    })
   })
 
   it('keeps subtotal, no target, and source failure separate', async () => {
