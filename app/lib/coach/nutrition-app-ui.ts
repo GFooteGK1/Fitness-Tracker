@@ -46,7 +46,8 @@ export const nutritionCardMarkup = String.raw`
           <p id="nutrition-week-target-note" class="muted" hidden></p>
         </div>
       </details>
-      <div id="nutrition-saved-signals" class="socius-card">
+      <details id="nutrition-saved-signals" class="socius-card" open>
+        <summary><h2>Body composition and WHOOP</h2></summary>
         <div class="socius-card-body">
           <section aria-labelledby="nutrition-measurement-heading">
             <h2 id="nutrition-measurement-heading">Latest saved body composition</h2>
@@ -60,7 +61,7 @@ export const nutritionCardMarkup = String.raw`
             <p id="nutrition-cycle-update" class="muted" hidden></p>
           </section>
         </div>
-      </div>
+      </details>
     </div>
 `
 

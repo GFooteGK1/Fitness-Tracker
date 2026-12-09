@@ -396,7 +396,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(widget.locator('#nutrition-progress')).toBeVisible()
     })
 
-    test('shows saved measurements and WHOOP cycle burn in Nutrition and refreshes them independently', async ({ page }) => {
+    test('collapses saved measurements and WHOOP cycle burn together and preserves state through refresh', async ({ page }) => {
       let reads = 0
       const widget = await openDashboard(page, request => {
         if (request.params?.name !== 'read_socius_nutrition') return defaultHostResponse(request)
@@ -414,8 +414,14 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         } } }
       })
       await widget.getByRole('navigation', { name: 'SociusFit views' }).getByRole('button', { name: 'Nutrition' }).tap()
+      const savedCard = widget.locator('#nutrition-saved-signals')
+      const summary = savedCard.locator('summary')
       const body = widget.getByRole('region', { name: 'Latest saved body composition' })
       const whoop = widget.getByRole('region', { name: 'WHOOP estimated calories burned' })
+      await expect(summary).toBeVisible({ timeout: 3_000 })
+      await expect(summary).toHaveText('Body composition and WHOOP')
+      await expect(savedCard).toHaveJSProperty('open', true)
+      expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
       await expect(body.getByText('80.77 kg weight · 18.95% body fat')).toBeVisible()
       await expect(body.getByText(/Self-reported.*Nov 22/)).toBeVisible()
       await expect(whoop.getByText('1,981 kcal', { exact: true })).toBeVisible()
@@ -424,13 +430,32 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(widget.locator('#nutrition-week')).not.toHaveAttribute('open', '')
       expect(await widget.locator('#dashboard-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 
+      await summary.tap()
+      await expect(savedCard).toHaveJSProperty('open', false)
+      await expect(body).toBeHidden()
+      await expect(whoop).toBeHidden()
       await widget.getByRole('button', { name: 'Refresh totals' }).tap()
+      await expect(widget.getByText('Nutrition totals refreshed.')).toBeVisible()
+      await expect(savedCard).toHaveJSProperty('open', false)
+      await expect(body).toBeHidden()
+      await expect(whoop).toBeHidden()
+      await summary.press('Enter')
+      await expect(savedCard).toHaveJSProperty('open', true)
       await expect(body.getByText('Saved body composition is unavailable.')).toBeVisible()
       await expect(body.getByText('80.77 kg weight · 18.95% body fat')).toHaveCount(0)
       await expect(whoop.getByText('0 kcal so far', { exact: true })).toBeVisible()
       await expect(whoop.getByText(/Open at last update/)).toBeVisible()
       await expect(widget.locator('#nutrition-progress')).toContainText('887 kcal logged')
       expect(reads).toBe(2)
+
+      await widget.getByRole('button', { name: 'Refresh totals' }).tap()
+      await expect(widget.getByText('Nutrition totals refreshed.')).toBeVisible()
+      await expect(savedCard).toHaveJSProperty('open', true)
+      await expect(body.getByText('Saved body composition is unavailable.')).toBeVisible()
+      await expect(whoop.getByText('0 kcal so far', { exact: true })).toBeVisible()
+      await expect(widget.locator('#nutrition-daily')).toHaveJSProperty('open', true)
+      await expect(widget.locator('#nutrition-week')).toHaveJSProperty('open', false)
+      expect(reads).toBe(3)
     })
 
     test('all dashboard tabs can scroll their last content above the chat composer', async ({ page }) => {
