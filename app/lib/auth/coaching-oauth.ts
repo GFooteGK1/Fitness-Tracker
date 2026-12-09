@@ -15,6 +15,13 @@ const unauthorized = () => new CoachingContextError(401, 'Socius connection auth
 const productionSupabaseOrigin = 'https://auolnfwetmfcwhtvakzy.supabase.co'
 const monthlyQualificationProject = 'prj_5jRJfMjTjvzKYdZnYZA3dxtnbe5f'
 const monthlyQualificationSupabaseOrigin = 'https://rwcbrkirzwjrfrvmfvxk.supabase.co'
+
+export function isMonthlyReviewStaging(env: Record<string, string | undefined> = process.env) {
+  return env.VERCEL_PROJECT_ID === monthlyQualificationProject
+    && env.VERCEL_ENV === 'preview'
+    && env.NEXT_PUBLIC_SUPABASE_URL === monthlyQualificationSupabaseOrigin
+}
+
 export type CoachingOAuthDiscovery = Pick<CoachingOAuthConfig, 'origin' | 'supabaseUrl' | 'issuer' | 'resource' | 'resourceMetadataUrl'>
 
 /** Public protocol discovery needs no client credential or callback. This avoids
@@ -25,7 +32,7 @@ export function coachingOAuthDiscovery(env: Record<string, string | undefined> =
   if (env.SOCIUS_MCP_ENABLED !== 'true') throw unavailable()
   try {
     const qualification = env.VERCEL_PROJECT_ID === monthlyQualificationProject
-    if (qualification && (env.VERCEL_ENV !== 'preview' || !env.VERCEL_BRANCH_URL?.endsWith('.vercel.app'))) throw unavailable()
+    if (qualification && (!isMonthlyReviewStaging(env) || !env.VERCEL_BRANCH_URL?.endsWith('.vercel.app'))) throw unavailable()
     const expectedSupabaseOrigin = qualification ? monthlyQualificationSupabaseOrigin : productionSupabaseOrigin
     const origin = new URL(qualification ? `https://${env.VERCEL_BRANCH_URL}` : env.SOCIUS_MCP_ORIGIN ?? '')
     const supabase = new URL(env.NEXT_PUBLIC_SUPABASE_URL ?? '')

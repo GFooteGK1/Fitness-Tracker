@@ -1,4 +1,5 @@
 import { formatUTCAsLocalDateInZone, getZonedDateWindow } from '../timezone-utils'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 import { readMonthlyTrainingAdherence } from './monthly-training-adherence'
@@ -19,7 +20,7 @@ export const monthlyTrainingReviewTool = {
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 } as const
 
-function parseWindow(input: unknown, readAt: string) {
+export function parseMonthlyTrainingReviewWindow(input: unknown, readAt: string) {
   if (!contextObject(input) || Object.keys(input).some(key => key !== 'month' && key !== 'timezone')
     || typeof input.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month)
     || typeof input.timezone !== 'string') {
@@ -51,35 +52,39 @@ function parseWindow(input: unknown, readAt: string) {
   }
 }
 
+export async function readMonthlyTrainingReview(db: SupabaseClient, ownerId: string,
+  window: ReturnType<typeof parseMonthlyTrainingReviewWindow>, readAt: string) {
+  const { startDate, endDate, observedThroughDate, timezone, localToday } = window
+  const [adherence, resistanceExposure] = await Promise.all([
+    readMonthlyTrainingAdherence(db, ownerId, startDate, endDate, observedThroughDate, timezone, localToday, readAt),
+    readMonthlyTrainingExposure(db, ownerId, startDate, endDate, observedThroughDate, localToday, readAt),
+  ])
+  return {
+    schemaVersion: 1,
+    readAt,
+    window,
+    adherence,
+    resistanceExposure,
+    interpretations: {
+      adherence: 'A linked saved workout is evidence of session follow-through. Set, rep and intensity adherence require movement-level comparison.',
+      exposure: 'Summarize logged sets, reps and weekly distribution. Keep partial weeks visible and preserve gaps in movement, effort or logging evidence.',
+      outcomes: 'This review measures training exposure. An individual maintenance dose or evidence of improvement requires comparable baseline and follow-up outcomes.',
+    },
+  }
+}
+
 export function createMonthlyTrainingReviewTool(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
   return { async call(input: unknown) {
     const { principal, db } = await authorize()
     assertVerifiedContextPrincipal(principal, policy)
     const readAt = new Date().toISOString()
-    const window = parseWindow(input, readAt)
+    // Keep input validation ahead of identity lookups, as in the hosted tool.
+    const window = parseMonthlyTrainingReviewWindow(input, readAt)
     const identity = await db.auth.getUser()
     if (identity.error || identity.data.user?.id !== principal.subject) {
       throw new CoachingContextError(401, 'Authenticated subject mismatch')
     }
-    const { startDate, endDate, observedThroughDate, timezone, localToday } = window
-    const [adherence, resistanceExposure] = await Promise.all([
-      readMonthlyTrainingAdherence(db, principal.subject, startDate, endDate, observedThroughDate, timezone, localToday, readAt),
-      readMonthlyTrainingExposure(db, principal.subject, startDate, endDate, observedThroughDate, localToday, readAt),
-    ])
-    const payload = {
-      review: {
-        schemaVersion: 1,
-        readAt,
-        window,
-        adherence,
-        resistanceExposure,
-        interpretations: {
-          adherence: 'A linked saved workout is evidence of session follow-through. Set, rep and intensity adherence require movement-level comparison.',
-          exposure: 'Summarize logged sets, reps and weekly distribution. Keep partial weeks visible and preserve gaps in movement, effort or logging evidence.',
-          outcomes: 'This review measures training exposure. An individual maintenance dose or evidence of improvement requires comparable baseline and follow-up outcomes.',
-        },
-      },
-    }
+    const payload = { review: await readMonthlyTrainingReview(db, principal.subject, window, readAt) }
     return { structuredContent: payload, content: [{ type: 'text' as const, text: JSON.stringify(payload) }], isError: false }
   } }
 }
