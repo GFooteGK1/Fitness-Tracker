@@ -396,6 +396,43 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(widget.locator('#nutrition-progress')).toBeVisible()
     })
 
+    test('shows saved measurements and WHOOP cycle burn in Nutrition and refreshes them independently', async ({ page }) => {
+      let reads = 0
+      const widget = await openDashboard(page, request => {
+        if (request.params?.name !== 'read_socius_nutrition') return defaultHostResponse(request)
+        reads++
+        return { _meta: { nutrition: {
+          ...toolResults.read_socius_nutrition.nutrition,
+          measurement: reads === 1
+            ? { status: 'available', measuredOn: '2026-11-22', weightKg: 80.77, bodyFatPercent: 18.95 }
+            : { status: 'unavailable' },
+          whoopCycle: reads === 1
+            ? { status: 'closed', startAt: '2026-11-22T11:00:00Z', endAt: '2026-11-23T11:00:00Z',
+              providerUpdatedAt: '2026-11-23T12:00:00Z', estimatedKcal: 1981, stale: false }
+            : { status: 'open_at_update', startAt: '2026-11-23T11:00:00Z', endAt: null,
+              providerUpdatedAt: '2026-11-23T14:00:00Z', estimatedKcal: 0, stale: false },
+        } } }
+      })
+      await widget.getByRole('navigation', { name: 'SociusFit views' }).getByRole('button', { name: 'Nutrition' }).tap()
+      const body = widget.getByRole('region', { name: 'Latest saved body composition' })
+      const whoop = widget.getByRole('region', { name: 'WHOOP estimated calories burned' })
+      await expect(body.getByText('80.77 kg weight · 18.95% body fat')).toBeVisible()
+      await expect(body.getByText(/Self-reported.*Nov 22/)).toBeVisible()
+      await expect(whoop.getByText('1,981 kcal', { exact: true })).toBeVisible()
+      await expect(whoop.getByText(/Cycle started .* Ended/)).toBeVisible()
+      await expect(widget.locator('#nutrition-progress')).toContainText('887 kcal logged')
+      await expect(widget.locator('#nutrition-week')).not.toHaveAttribute('open', '')
+      expect(await widget.locator('#dashboard-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+
+      await widget.getByRole('button', { name: 'Refresh totals' }).tap()
+      await expect(body.getByText('Saved body composition is unavailable.')).toBeVisible()
+      await expect(body.getByText('80.77 kg weight · 18.95% body fat')).toHaveCount(0)
+      await expect(whoop.getByText('0 kcal so far', { exact: true })).toBeVisible()
+      await expect(whoop.getByText(/Open at last update/)).toBeVisible()
+      await expect(widget.locator('#nutrition-progress')).toContainText('887 kcal logged')
+      expect(reads).toBe(2)
+    })
+
     test('all dashboard tabs can scroll their last content above the chat composer', async ({ page }) => {
       const widget = await openDashboard(page)
       const viewSwitch = widget.getByRole('navigation', { name: 'SociusFit views' })
