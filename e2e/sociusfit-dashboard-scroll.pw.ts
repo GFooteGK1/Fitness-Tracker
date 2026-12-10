@@ -403,9 +403,9 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         reads++
         return { _meta: { nutrition: {
           ...toolResults.read_socius_nutrition.nutrition,
-          measurement: reads === 1
-            ? { status: 'available', measuredOn: '2026-11-22', weightKg: 80.77, bodyFatPercent: 18.95 }
-            : { status: 'unavailable' },
+          measurement: reads === 2
+            ? { status: 'available', measuredOn: '2026-11-22', weightKg: null, bodyFatPercent: 18.95 }
+            : { status: 'available', measuredOn: '2026-11-22', weightKg: 84.82, bodyFatPercent: 18.95 },
           whoopCycle: reads === 1
             ? { status: 'closed', startAt: '2026-11-22T11:00:00Z', endAt: '2026-11-23T11:00:00Z',
               providerUpdatedAt: '2026-11-23T12:00:00Z', estimatedKcal: 1981, stale: false }
@@ -422,7 +422,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(summary).toHaveText('Body composition and WHOOP')
       await expect(savedCard).toHaveJSProperty('open', true)
       expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-      await expect(body.getByText('80.77 kg weight · 18.95% body fat')).toBeVisible()
+      await expect(body.locator('#nutrition-measurement-values')).toHaveText('187 lb weight · 18.95% body fat', { timeout: 3_000 })
       await expect(body.getByText(/Self-reported.*Nov 22/)).toBeVisible()
       await expect(whoop.getByText('1,981 kcal', { exact: true })).toBeVisible()
       await expect(whoop.getByText(/Cycle started .* Ended/)).toBeVisible()
@@ -442,7 +442,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await summary.press('Enter')
       await expect(savedCard).toHaveJSProperty('open', true)
       await expect(body.getByText('Saved body composition is unavailable.')).toBeVisible()
-      await expect(body.getByText('80.77 kg weight · 18.95% body fat')).toHaveCount(0)
+      await expect(body.locator('#nutrition-measurement-values')).toHaveText('Saved body composition is unavailable.')
       await expect(whoop.getByText('0 kcal so far', { exact: true })).toBeVisible()
       await expect(whoop.getByText(/Open at last update/)).toBeVisible()
       await expect(widget.locator('#nutrition-progress')).toContainText('887 kcal logged')
@@ -451,7 +451,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await widget.getByRole('button', { name: 'Refresh totals' }).tap()
       await expect(widget.getByText('Nutrition totals refreshed.')).toBeVisible()
       await expect(savedCard).toHaveJSProperty('open', true)
-      await expect(body.getByText('Saved body composition is unavailable.')).toBeVisible()
+      await expect(body.locator('#nutrition-measurement-values')).toHaveText('187 lb weight · 18.95% body fat')
       await expect(whoop.getByText('0 kcal so far', { exact: true })).toBeVisible()
       await expect(widget.locator('#nutrition-daily')).toHaveJSProperty('open', true)
       await expect(widget.locator('#nutrition-week')).toHaveJSProperty('open', false)

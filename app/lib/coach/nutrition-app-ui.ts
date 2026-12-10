@@ -188,9 +188,10 @@ export const nutritionRendererScript = String.raw`
           && measuredDay.toISOString().slice(0, 10) === measurement.measuredOn
           && Number.isFinite(measurement.weightKg) && measurement.weightKg >= 20 && measurement.weightKg <= 500
           && Number.isFinite(measurement.bodyFatPercent) && measurement.bodyFatPercent > 0 && measurement.bodyFatPercent < 100;
+        const poundsPerKg = 2.2046226218;
         const formatMeasurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
         setText('nutrition-measurement-values', hasMeasurement
-          ? formatMeasurement.format(measurement.weightKg) + ' kg weight · '
+          ? formatMeasurement.format(measurement.weightKg * poundsPerKg) + ' lb weight · '
             + formatMeasurement.format(measurement.bodyFatPercent) + '% body fat'
           : measurement?.status === 'no_records' ? 'No saved weigh-in.' : 'Saved body composition is unavailable.');
         setText('nutrition-measurement-source', hasMeasurement ? 'Self-reported · ' + new Intl.DateTimeFormat(undefined, {
