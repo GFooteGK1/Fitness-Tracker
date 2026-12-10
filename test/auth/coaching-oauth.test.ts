@@ -230,9 +230,14 @@ describe('owner OAuth bearer verification with real SDK JWT signatures and synth
       expect(result.isError, JSON.stringify(result)).toBe(false)
       expect(result.structuredContent).toHaveProperty('context')
       const reads = vi.mocked(fixture.query.db.from).mock.calls.length
-      const reference = await client.callTool({ name: 'get_coaching_reference', arguments: { domains: ['strength'] } })
+      const reference = await client.callTool({ name: 'get_coaching_reference', arguments: { domains: ['conditioning'] } })
       expect(reference.isError, JSON.stringify(reference)).toBe(false)
-      expect(reference.structuredContent).toMatchObject({ reference: { version: 'external-coaching-0.3.0' } })
+      expect(reference.structuredContent).toMatchObject({
+        reference: { version: 'external-coaching-0.3.1', reference: { domains: { conditioning: expect.arrayContaining([
+          expect.stringContaining('Air Bike for 100 m: 8/6 cal (M/F)'),
+          expect.stringContaining('Match work time and RPE'),
+        ]) } } },
+      })
       expect(fixture.query.db.from).toHaveBeenCalledTimes(reads)
       fixture.state.active = false
       await expect(client.callTool({ name: 'get_coaching_context', arguments: { tzOffset: 0 } })).rejects.toThrow()

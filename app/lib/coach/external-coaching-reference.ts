@@ -4,7 +4,8 @@ import { COACHING_PROGRAMMING_GUIDE } from './coaching-programming-guide'
 
 const LEGACY_COACHING_REFERENCE_VERSION = 'external-coaching-0.1.0'
 const PREVIOUS_COACHING_REFERENCE_VERSION = 'external-coaching-0.2.0'
-export const COACHING_REFERENCE_VERSION = 'external-coaching-0.3.0'
+const ASSESSMENT_COACHING_REFERENCE_VERSION = 'external-coaching-0.3.0'
+export const COACHING_REFERENCE_VERSION = 'external-coaching-0.3.1'
 export const COACHING_REFERENCE_MAX_DOMAINS = 4
 export const COACHING_REFERENCE_MAX_RESPONSE_BYTES = 32_768
 export const COACHING_REFERENCE_DOMAINS = ['assessment', 'strength', 'power', 'conditioning', 'recovery', 'isometrics'] as const
@@ -111,9 +112,9 @@ const previousPublication = {
   },
 }
 
-const currentPublication = {
+const assessmentPublication = {
   ...previousPublication,
-  version: COACHING_REFERENCE_VERSION,
+  version: ASSESSMENT_COACHING_REFERENCE_VERSION,
   review: {
     ...previousPublication.review,
     interfaceReviewedAt: '2026-12-03',
@@ -121,7 +122,7 @@ const currentPublication = {
   },
   provenance: [
     ...previousPublication.provenance,
-    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: ASSESSMENT_COACHING_REFERENCE_VERSION,
       role: 'comparable_assessment_strength_progression_and_optional_bench_volume_trial' },
   ],
   programmingGuide: {
@@ -160,6 +161,36 @@ const currentPublication = {
   },
 }
 
+const currentPublication = {
+  ...assessmentPublication,
+  version: COACHING_REFERENCE_VERSION,
+  review: {
+    ...assessmentPublication.review,
+    interfaceReviewedAt: '2026-12-09',
+    scope: 'User-supplied cardio chart.',
+  },
+  provenance: [
+    ...previousPublication.provenance,
+    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+      role: 'assessment_and_cardio' },
+  ],
+  supersession: {
+    scope: assessmentPublication.supersession.scope,
+    supersedes: 'Only the default selection.',
+    replacement: 'The selected LLM authors programming. Socius validates operations.',
+    preserved: 'Legacy generation, accepted plans and history.',
+  },
+  domains: {
+    ...assessmentPublication.domains,
+    conditioning: [
+      'Distinguish aerobic, high-intensity and strength-endurance work. Protect priority work from fatigue.',
+      'Optional user-supplied heuristic. D = run meters. Cal = console calories, M/F = chart columns. Row/SkiErg: 1.25 × D m or cal M 0.09 × D, F 0.065 × D. BikeErg: 2.5 × D m or 0.10 × D cal. Air Bike cal: M 0.075 × D, F 0.055 × D. Round cal to whole numbers, halves up.',
+      'Air Bike for 100 m: 8/6 cal (M/F). For 400 m: Row/SkiErg 500 m or 36/26 cal, BikeErg 1,000 m or 40 cal, Air Bike 30/22 cal.',
+      'Unvalidated conversions. Match work time and RPE. Log actual modality. No substitute for sprint/jump skill or measured run results. Cal do not estimate WHOOP or daily burn.',
+    ],
+  },
+}
+
 type Publication = typeof legacyPublication & { programmingGuide?: typeof currentPublication.programmingGuide }
 type PublishedReference = { publication: Publication; contentHash: string }
 
@@ -170,7 +201,7 @@ export function coachingReferenceHash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex')
 }
 const publications = new Map<string, PublishedReference>()
-for (const publication of [legacyPublication, previousPublication, currentPublication]) {
+for (const publication of [legacyPublication, previousPublication, assessmentPublication, currentPublication]) {
   publications.set(publication.version, { publication, contentHash: coachingReferenceHash(publication) })
 }
 
