@@ -7,6 +7,7 @@ import { contextClient, contextOwner } from '../fixtures/coaching-context'
 const policy = { clientId: 'synthetic-client', issuer: 'https://auth.invalid', resource: 'https://synthetic.invalid/api/mcp' }
 const principal = () => ({ ...policy, subject: contextOwner, role: 'authenticated', expiresAt: Date.now() + 60_000 })
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex')
+const assessmentVersion = 'external-coaching-0.3.0'
 const legacyVersion = 'external-coaching-0.1.0'
 
 afterEach(() => vi.restoreAllMocks())
@@ -16,8 +17,8 @@ describe('versioned external coaching publication', () => {
     const result = readCoachingReference({})
     expect(result.selectedDomains).toEqual([])
     expect(result.reference.domains).toEqual({})
-    expect(result.version).toBe('external-coaching-0.3.0')
-    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-03', inheritedEvidenceReviewDate: '2026-10-17' })
+    expect(result.version).toBe('external-coaching-0.3.1')
+    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-09', inheritedEvidenceReviewDate: '2026-10-17' })
     expect(result.reference.provenance.map(source => source.sourcePath)).toContain('docs/decisions/ADR-0039-chosen-llm-and-durable-context.md')
     expect(result.reference.supersession.scope).toBe('external_chosen_llm_interface_only')
     expect(result.reference.supersession.replacement).toContain('selected LLM authors programming')
@@ -92,6 +93,19 @@ describe('versioned external coaching publication', () => {
     }))
   })
 
+  it('keeps the 0.3 publication immutable when the cardio chart becomes current', () => {
+    const input = { domains: ['conditioning', 'assessment', 'power', 'strength'] }
+    const earlier = readCoachingReference({ ...input, version: assessmentVersion })
+    const current = readCoachingReference(input)
+    expect(earlier.contentHash).toBe('816fd3dad84e450296ca87024e2bd7a68501e844a8ebb7c98e454fa5f7b4c8eb')
+    expect(hash(earlier.reference)).toBe(earlier.selectedContentHash)
+    expect(earlier.reference.domains.conditioning?.join(' ')).not.toContain('cardio')
+    expect(current.reference.programmingGuide).toEqual(earlier.reference.programmingGuide)
+    expect(current.reference.domains.assessment).toEqual(earlier.reference.domains.assessment)
+    expect(current.reference.domains.power).toEqual(earlier.reference.domains.power)
+    expect(current.reference.domains.strength).toEqual(earlier.reference.domains.strength)
+  })
+
   it('preserves the previously published body and hashes for explicit legacy reads', () => {
     const legacy = readCoachingReference({ version: legacyVersion, domains: ['isometrics', 'power', 'strength', 'assessment'] })
     expect(legacy).toMatchObject({
@@ -153,6 +167,25 @@ describe('reference tool authorization and effect boundary', () => {
     expect(db.from).not.toHaveBeenCalled()
     expect(rpc).not.toHaveBeenCalled()
     expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('serves the chart as optional conditioning guidance with explicit units and limits', async () => {
+    const { db } = contextClient()
+    const tool = createCoachingReferenceTool(async () => ({ principal: principal(), db }), policy)
+    const result = await tool.call({ domains: ['conditioning'] })
+    const guidance = result.structuredContent.reference.reference.domains.conditioning?.join(' ')
+    expect(guidance).toContain('D = run meters. Cal = console calories, M/F = chart columns')
+    expect(guidance).toContain('Row/SkiErg: 1.25 × D m or cal M 0.09 × D, F 0.065 × D')
+    expect(guidance).toContain('BikeErg: 2.5 × D m or 0.10 × D cal')
+    expect(guidance).toContain('Air Bike cal: M 0.075 × D, F 0.055 × D')
+    expect(guidance).toContain('halves up')
+    expect(guidance).toContain('Air Bike for 100 m: 8/6 cal (M/F)')
+    expect(guidance).toContain('400 m: Row/SkiErg 500 m or 36/26 cal, BikeErg 1,000 m or 40 cal, Air Bike 30/22 cal')
+    expect(guidance).toContain('Optional user-supplied heuristic')
+    expect(guidance).toContain('Unvalidated conversions. Match work time and RPE. Log actual modality.')
+    expect(guidance).toContain('No substitute for sprint/jump skill or measured run results')
+    expect(guidance).toContain('do not estimate WHOOP or daily burn')
+    expect(db.from).not.toHaveBeenCalled()
   })
 
   it('keeps every supported domain selection within the actual tool response budget', async () => {
