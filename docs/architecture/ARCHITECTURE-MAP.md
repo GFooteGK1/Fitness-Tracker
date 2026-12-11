@@ -635,7 +635,9 @@ Food Tracking:
 
 ### Dated body composition and calorie comparison
 
-Web Nutrition Trends uses `BodyCompositionTrends` and the owner-authenticated `/api/body-composition` route. Dated manual weight and body-fat entries live in `body_composition_measurements`. The route joins saved meal totals by the selected local calendar dates and reads the current configured target. Unavailable dates stay separate from zero calories. Profile remains the owner of its undated measurements and unit preference. [ADR-0060](../decisions/ADR-0060-dated-body-composition.md)
+Web Nutrition Trends uses `BodyCompositionTrends` and the owner-authenticated `/api/body-composition` route. Dated manual weight and optional body-fat entries live in `body_composition_measurements`. The route and the owner-authenticated MCP tool `get_nutrition_trends` share the same 30/90-day projection. It reads canonical meal revisions, dated manual measurements and WHOOP cycle estimates. Unavailable dates stay separate from zero calories. The current configured target is insufficient to establish historical applicability. Profile remains the owner of its undated measurements and unit preference. [ADR-0060](../decisions/ADR-0060-dated-body-composition.md)
+
+The ChatGPT Nutrition review card uses the existing owner OAuth connection and writes to the same measurement and target tables. The review creates no database rows. Confirmation uses a signed proposal tied to the owner, current revision, and exact change. The web and plugin share the measurement writer. The database advances revisions on web and plugin edits.
 
 ### **API Routes:**
 ```

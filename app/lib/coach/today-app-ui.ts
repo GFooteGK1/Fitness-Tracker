@@ -1373,6 +1373,7 @@ ${mcpHostBridgeScript}
           }
           if (result?.isError || !result?._meta?.nutrition) throw new Error('Nutrition result missing');
           renderNutrition(result._meta.nutrition);
+          if (userRequested && byId('nutrition-trends').open) void loadNutritionTrends();
           refreshButton.hidden = false;
           status.textContent = userRequested ? 'Nutrition totals refreshed.' : '';
         } catch {
@@ -1386,6 +1387,72 @@ ${mcpHostBridgeScript}
           nutritionInFlight = false;
           refreshButton.disabled = false;
         }
+      }
+
+      let trendsRequest = 0;
+      let trendsDays = 30;
+      async function loadNutritionTrends() {
+        const request = ++trendsRequest;
+        const status = byId('nutrition-trends-status');
+        const results = byId('nutrition-trends-results');
+        const choice = trendsDays;
+        byId('nutrition-trends-30').setAttribute('aria-pressed', String(choice === 30));
+        byId('nutrition-trends-90').setAttribute('aria-pressed', String(choice === 90));
+        results.hidden = true;
+        status.textContent = 'Loading saved trends…';
+        try {
+          const result = await host.request('tools/call', { name: 'get_nutrition_trends', arguments: { days: choice, timezone } });
+          if (host.closed || request !== trendsRequest) return;
+          if (result?._meta?.['mcp/www_authenticate']) {
+            status.textContent = 'Reconnect SociusFit in ChatGPT to see trends.';
+            return;
+          }
+          const facts = result?.structuredContent;
+          if (result?.isError || facts?.window?.days !== choice || !facts.calories || !facts.composition || !facts.whoopEnergy) {
+            throw new Error('Nutrition trends missing');
+          }
+          const { window, calories, composition, whoopEnergy, coverage } = facts;
+          const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+          const signed = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+          const labels = [
+            calories.averageLoggedCalories === null ? 'No average from usable completed-day logs.'
+              : format.format(calories.averageLoggedCalories) + ' kcal average on logged days.',
+            calories.loggedDays + ' of ' + calories.elapsedDays + ' completed days with usable logs. '
+              + calories.noRecordDays + ' without saved meals, ' + calories.partialDays + ' partial, ' + calories.unavailableDays + ' unavailable.',
+            coverage.composition.status === 'unavailable' ? 'Manual weigh-ins unavailable.'
+              : composition.measuredDays + ' of ' + choice + ' dates with manual weigh-ins.'
+                + (composition.weightChangeKg === null ? '' : ' ' + signed.format(composition.weightChangeKg / 0.45359237)
+                  + ' lb' + (Number.isFinite(composition.bodyFatChangePoints)
+                    ? ' and ' + signed.format(composition.bodyFatChangePoints) + ' body-fat percentage points' : '')
+                  + ' from '
+                  + composition.first.measuredOn + ' to ' + composition.latest.measuredOn + '.'),
+            whoopEnergy.observedCycles === null ? 'WHOOP cycle coverage unavailable.'
+              : whoopEnergy.scoredClosedCycles + ' scored, closed cycles out of ' + whoopEnergy.observedCycles + ' saved timed cycles. '
+                + coverage.whoop.cyclesWithTimedLoggedIntake + ' with timed meal logs. Device coverage unknown.',
+            coverage.meals.retrievalComplete || coverage.meals.returnedRows > 0
+              ? coverage.meals.unknownEatingTimeRows + ' of ' + coverage.meals.returnedRows + ' retrieved meals lack a verified eating time.'
+              : 'Meal timing coverage is unavailable.',
+          ];
+          byId('nutrition-trends-range').textContent = window.startDate + ' to ' + window.endDate + ' · ' + window.timezone;
+          byId('nutrition-trends-facts').replaceChildren(...labels.map(label => {
+            const item = document.createElement('li');
+            item.textContent = label;
+            return item;
+          }));
+          results.hidden = false;
+          status.textContent = '';
+        } catch {
+          if (!host.closed && request === trendsRequest) status.textContent = 'Trends are unavailable. Choose a period to retry.';
+        }
+      }
+      byId('nutrition-trends').addEventListener('toggle', event => {
+        if (event.currentTarget.open && activeView === 'nutrition') void loadNutritionTrends();
+      });
+      for (const days of [30, 90]) {
+        byId('nutrition-trends-' + days).addEventListener('click', () => {
+          trendsDays = days;
+          void loadNutritionTrends();
+        });
       }
 
       function refreshNutrition() {

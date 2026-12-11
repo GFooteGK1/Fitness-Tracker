@@ -30,3 +30,26 @@ The precision migration widens a limited numeric column if needed, preserving
 stored values, policies and conflict keys. It cannot recover fractions lost
 before the change. Release requires checking the target catalog and rollback
 compatibility before applying any database migration.
+
+## Longitudinal Nutrition read
+
+The web Trends route and the read-only MCP tool use one request-scoped
+projection of the saved records. The MCP tool supplies model-visible facts and
+the Nutrition card calls the same tool after Trends is expanded. The tradeoff
+is a bounded read on demand. There is no second history store to reconcile
+after corrections. An unavailable source reports its own gap.
+
+The canonical meal timestamp supplies the local calendar label used by the
+food log. Only athlete-reported field provenance bound to the saved instant qualifies
+for cycle matching. Earlier rows without the bound reference remain untimed.
+Copied Quick Log timestamps stay untimed. A late report with an explicit eating time
+belongs at that time. A dated report without an eating time remains in the
+calendar log and makes overlapping cycles partial. Occurrence confirmation,
+photo capture, and report time do not establish when the athlete ate. An
+exact end boundary belongs to the following interval. Preserve original kJ
+and provider bounds along with derived kcal. Never prorate or add workout
+energy to a cycle estimate. The read supplies no energy balance.
+
+The current nutrition target does not establish historical applicability.
+An explicit correction uses the canonical meal identity and revision or the
+manual measurement ID through its existing edit flow.

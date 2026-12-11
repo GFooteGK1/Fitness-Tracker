@@ -56,8 +56,8 @@ const toolResults = {
 type HostRequest = {
   method: string
   params?: {
-    name?: keyof typeof toolResults | 'save_socius_today_check_in'
-    arguments?: { date?: string, checkIn?: Record<string, number>, sessionDraftOnly?: boolean, whoopOnly?: boolean }
+    name?: keyof typeof toolResults | 'save_socius_today_check_in' | 'get_nutrition_trends'
+    arguments?: { days?: number; timezone?: string; date?: string, checkIn?: Record<string, number>, sessionDraftOnly?: boolean, whoopOnly?: boolean }
     content?: { text: string }[]
   }
 }
@@ -70,7 +70,7 @@ function defaultHostResponse({ method, params }: HostRequest) {
   if (name === 'show_socius_activity' && params?.arguments?.date) {
     return { _meta: { activity: { ...toolResults[name].activity, date: params.arguments.date } } }
   }
-  return { _meta: name && name !== 'save_socius_today_check_in' ? toolResults[name] : undefined }
+  return { _meta: name && name !== 'save_socius_today_check_in' && name !== 'get_nutrition_trends' ? toolResults[name] : undefined }
 }
 
 async function openDashboard(page: Page, respond: (request: HostRequest) => unknown = defaultHostResponse) {
@@ -396,13 +396,65 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(widget.locator('#nutrition-progress')).toBeVisible()
     })
 
+    test('opens 30- and 90-day Trends below Today and Week on a mobile host', async ({ page }) => {
+      const requests: HostRequest['params'][] = []
+      const widget = await openDashboard(page, request => {
+        if (request.params?.name !== 'get_nutrition_trends') return defaultHostResponse(request)
+        requests.push(request.params)
+        const days = request.params.arguments?.days ?? 30
+        return { structuredContent: {
+          window: { days, timezone: 'America/Chicago', startDate: days === 30 ? '2026-10-25' : '2026-08-26', endDate: date },
+          calories: { averageLoggedCalories: 1920, loggedDays: 10, elapsedDays: days - 1,
+            noRecordDays: days - 13, partialDays: 1, unavailableDays: 1 },
+          composition: { measuredDays: 2, weightChangeKg: -2, bodyFatChangePoints: days === 30 ? -0.5 : null,
+            first: { measuredOn: '2026-11-09' }, latest: { measuredOn: '2026-11-23' } },
+          whoopEnergy: { observedCycles: 8, scoredClosedCycles: 6 },
+          coverage: { meals: { unknownEatingTimeRows: 4, returnedRows: 10, retrievalComplete: true }, composition: { status: 'available' }, whoop: { cyclesWithTimedLoggedIntake: 2 } },
+        } }
+      })
+      await widget.getByRole('navigation', { name: 'SociusFit views' }).getByRole('button', { name: 'Nutrition' }).tap()
+      const cards = widget.locator('#nutrition-card > details')
+      await expect(cards.nth(0)).toHaveAttribute('id', 'nutrition-daily')
+      await expect(cards.nth(1)).toHaveAttribute('id', 'nutrition-week')
+      const trends = cards.nth(2)
+      await expect(trends).toHaveAttribute('id', 'nutrition-trends')
+      expect(requests).toHaveLength(0)
+      await trends.locator('summary').tap()
+      await expect(trends.getByText('10 of 29 completed days', { exact: false })).toBeVisible()
+      await expect(trends.getByText('6 scored, closed cycles', { exact: false })).toBeVisible()
+      await expect(trends.getByText('4 of 10 retrieved meals lack a verified eating time.')).toBeVisible()
+      await expect(trends.getByText('Historical targets could not be verified.', { exact: false })).toBeVisible()
+      await trends.getByRole('button', { name: '90 days' }).tap()
+      await expect(trends.getByText('10 of 89 completed days', { exact: false })).toBeVisible()
+      await expect(trends.getByText(/lb from .* to/)).toBeVisible()
+      await expect(trends.getByText(/body-fat percentage points/)).toHaveCount(0)
+      expect(requests.map(item => item?.arguments)).toEqual([30, 90].map(days => ({ days, timezone: 'America/Chicago' })))
+      await trends.locator('summary').press('Enter')
+      await expect(trends).toHaveJSProperty('open', false)
+    })
+
     test('collapses saved measurements and WHOOP cycle burn together and preserves state through refresh', async ({ page }) => {
       let reads = 0
+      const pair = {
+        startAt: '2026-11-22T11:00:00Z', endAt: '2026-11-23T11:00:00Z',
+        providerUpdatedAt: '2026-11-23T12:00:00Z', estimatedKcal: 1981,
+        loggedIntake: { status: 'available', kcal: 1600, mealCount: 3 },
+      }
+      const week = Array.from({ length: 6 }, (_, index) => ({
+        ...pair, startAt: new Date(Date.UTC(2026, 10, 17 + index, 11)).toISOString(),
+        endAt: new Date(Date.UTC(2026, 10, 18 + index, 11)).toISOString(),
+      }))
       const widget = await openDashboard(page, request => {
         if (request.params?.name !== 'read_socius_nutrition') return defaultHostResponse(request)
         reads++
         return { _meta: { nutrition: {
           ...toolResults.read_socius_nutrition.nutrition,
+          cycleReview: {
+            latest: reads === 2 ? { ...pair, estimatedKcal: 2000,
+              loggedIntake: { status: 'partial', kcal: 1450, mealCount: 2 } } : pair,
+            week: reads === 3 ? week : null,
+          },
+          weightTrend: reads === 3 ? { startDate: '2026-11-01', endDate: '2026-11-22', changeKg: -2 } : null,
           measurement: reads === 2
             ? { status: 'available', measuredOn: '2026-11-22', weightKg: null, bodyFatPercent: 18.95 }
             : { status: 'available', measuredOn: '2026-11-22', weightKg: 84.82, bodyFatPercent: 18.95 },
@@ -415,7 +467,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       })
       await widget.getByRole('navigation', { name: 'SociusFit views' }).getByRole('button', { name: 'Nutrition' }).tap()
       const savedCard = widget.locator('#nutrition-saved-signals')
-      const summary = savedCard.locator('summary')
+      const summary = widget.locator('#nutrition-saved-signals > summary')
       const body = widget.getByRole('region', { name: 'Latest saved body composition' })
       const whoop = widget.getByRole('region', { name: 'WHOOP estimated calories burned' })
       await expect(summary).toBeVisible({ timeout: 3_000 })
@@ -423,6 +475,13 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(savedCard).toHaveJSProperty('open', true)
       expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
       await expect(body.locator('#nutrition-measurement-values')).toHaveText('187 lb weight · 18.95% body fat', { timeout: 3_000 })
+      await expect(widget.getByRole('heading', { name: 'End-of-day review' })).toBeVisible({ timeout: 3_000 })
+      const review = widget.getByRole('region', { name: 'End-of-day review' })
+      await expect(review.locator('#nutrition-review-today')).toHaveText('Today, you logged 887 kcal.')
+      await expect(review.locator('#nutrition-pair-intake')).toHaveText('1,600 kcal')
+      await expect(review.locator('#nutrition-pair-burn')).toHaveText('1,981 kcal')
+      await expect(review.locator('#nutrition-pair-window')).toContainText(/Nov 22.*Nov 23/)
+      await expect(review.locator('#nutrition-pair-coverage')).toContainText('Unlogged intake is unknown.')
       await expect(body.getByText(/Self-reported.*Nov 22/)).toBeVisible()
       await expect(whoop.getByText('1,981 kcal', { exact: true })).toBeVisible()
       await expect(whoop.getByText(/Cycle started .* Ended/)).toBeVisible()
@@ -445,6 +504,11 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(body.locator('#nutrition-measurement-values')).toHaveText('Saved body composition is unavailable.')
       await expect(whoop.getByText('0 kcal so far', { exact: true })).toBeVisible()
       await expect(whoop.getByText(/Open at last update/)).toBeVisible()
+      await expect(review.locator('#nutrition-review-pending')).toContainText('The latest saved WHOOP cycle was open at its last update.')
+      await expect(review.locator('#nutrition-pair-intake')).toHaveText('1,450 kcal subtotal')
+      await expect(review.locator('#nutrition-pair-burn')).toHaveText('2,000 kcal')
+      await expect(review.locator('#nutrition-pair-coverage')).toContainText('Some entries need review')
+      await expect(widget.locator('#nutrition-week-cycle-pairs > li')).toHaveCount(0)
       await expect(widget.locator('#nutrition-progress')).toContainText('887 kcal logged')
       expect(reads).toBe(2)
 
@@ -456,6 +520,10 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(widget.locator('#nutrition-daily')).toHaveJSProperty('open', true)
       await expect(widget.locator('#nutrition-week')).toHaveJSProperty('open', false)
       expect(reads).toBe(3)
+      await widget.locator('#nutrition-week-review > summary').tap()
+      await expect(widget.locator('#nutrition-week-cycle-pairs > li')).toHaveCount(6)
+      await expect(widget.locator('#nutrition-week-match-coverage')).toContainText('6 consecutive scored cycles')
+      await expect(widget.locator('#nutrition-weight-trend')).toHaveText(/-4.41 lb.*Nov 1 to Nov 22/)
     })
 
     test('all dashboard tabs can scroll their last content above the chat composer', async ({ page }) => {

@@ -6,6 +6,14 @@ export const nutritionStyles = String.raw`
     #nutrition-saved-signals .socius-card-body { gap: .9rem; }
     #nutrition-saved-signals section { min-width: 0; overflow-wrap: anywhere; }
     #nutrition-saved-signals p { margin-block: .25rem 0; }
+    #nutrition-trends button { min-height: 44px; }
+    #nutrition-trends-facts { padding-inline-start: 1.25rem; }
+    #nutrition-review p { margin-block: 0; }
+    .nutrition-pair-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin-block: .65rem; }
+    .nutrition-pair-values dd { margin: .2rem 0 0; font-weight: 650; }
+    #nutrition-week-review { margin: 0; }
+    #nutrition-week-cycle-pairs { padding-inline-start: 1.35rem; margin-block: .25rem 0; }
+    #nutrition-week-cycle-pairs li + li { margin-top: .4rem; }
     .nutrition-macro { display: grid; min-width: 0; gap: .25rem; }
     .nutrition-macro progress {
       width: 100%;
@@ -46,6 +54,39 @@ export const nutritionCardMarkup = String.raw`
           <p id="nutrition-week-target-note" class="muted" hidden></p>
         </div>
       </details>
+      <details id="nutrition-trends" class="socius-card">
+        <summary><h2>Trends</h2></summary>
+        <div class="socius-card-body">
+          <div class="nutrition-pair-values" role="group" aria-label="Trends period">
+            <button type="button" id="nutrition-trends-30" aria-pressed="true">30 days</button>
+            <button type="button" id="nutrition-trends-90" aria-pressed="false">90 days</button>
+          </div>
+          <p id="nutrition-trends-status" role="status"></p>
+          <div id="nutrition-trends-results" hidden>
+            <p id="nutrition-trends-range"></p>
+            <ul id="nutrition-trends-facts"></ul>
+            <p class="muted">Saved meals may cover only part of your intake. WHOOP energy is estimated. Historical targets could not be verified.</p>
+          </div>
+        </div>
+      </details>
+      <details id="nutrition-review" class="socius-card" open>
+        <summary><h2 id="nutrition-review-heading">End-of-day review</h2></summary>
+        <section class="socius-card-body" aria-labelledby="nutrition-review-heading">
+        <p id="nutrition-review-today"></p>
+        <p id="nutrition-review-pending" class="muted" hidden></p>
+        <p id="nutrition-review-missing" class="muted" hidden></p>
+        <div id="nutrition-cycle-pair" hidden>
+          <h3>Latest completed WHOOP cycle</h3>
+          <p id="nutrition-pair-window" class="muted"></p>
+          <dl class="nutrition-pair-values">
+            <div><dt>You logged</dt><dd id="nutrition-pair-intake"></dd></div>
+            <div><dt>WHOOP estimated burn</dt><dd id="nutrition-pair-burn"></dd></div>
+          </dl>
+          <p id="nutrition-pair-coverage" class="muted"></p>
+          <p id="nutrition-pair-update" class="muted" hidden></p>
+        </div>
+        </section>
+      </details>
       <details id="nutrition-saved-signals" class="socius-card" open>
         <summary><h2>Body composition and WHOOP</h2></summary>
         <div class="socius-card-body">
@@ -60,6 +101,15 @@ export const nutritionCardMarkup = String.raw`
             <p id="nutrition-cycle-interval" class="muted" hidden></p>
             <p id="nutrition-cycle-update" class="muted" hidden></p>
           </section>
+          <details id="nutrition-week-review" class="socius-card">
+            <summary><h2>Recent weekly review</h2></summary>
+            <div class="socius-card-body">
+              <p id="nutrition-weight-trend"></p>
+              <p id="nutrition-week-match-coverage" class="muted"></p>
+              <p id="nutrition-week-match-window" class="muted" hidden></p>
+              <ol id="nutrition-week-cycle-pairs" aria-label="Completed cycles by end time" hidden></ol>
+            </div>
+          </details>
         </div>
       </details>
     </div>
@@ -187,12 +237,12 @@ export const nutritionRendererScript = String.raw`
         const hasMeasurement = measurement?.status === 'available' && Number.isFinite(measuredDay.valueOf())
           && measuredDay.toISOString().slice(0, 10) === measurement.measuredOn
           && Number.isFinite(measurement.weightKg) && measurement.weightKg >= 20 && measurement.weightKg <= 500
-          && Number.isFinite(measurement.bodyFatPercent) && measurement.bodyFatPercent > 0 && measurement.bodyFatPercent < 100;
+          && (measurement.bodyFatPercent === null || (Number.isFinite(measurement.bodyFatPercent) && measurement.bodyFatPercent > 0 && measurement.bodyFatPercent < 100));
         const poundsPerKg = 2.2046226218;
         const formatMeasurement = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
         setText('nutrition-measurement-values', hasMeasurement
           ? formatMeasurement.format(measurement.weightKg * poundsPerKg) + ' lb weight · '
-            + formatMeasurement.format(measurement.bodyFatPercent) + '% body fat'
+            + (measurement.bodyFatPercent === null ? 'Body fat unknown' : formatMeasurement.format(measurement.bodyFatPercent) + '% body fat')
           : measurement?.status === 'no_records' ? 'No saved weigh-in.' : 'Saved body composition is unavailable.');
         setText('nutrition-measurement-source', hasMeasurement ? 'Self-reported · ' + new Intl.DateTimeFormat(undefined, {
           dateStyle: 'medium', timeZone: 'UTC',
@@ -220,6 +270,67 @@ export const nutritionRendererScript = String.raw`
           + (cycle.endAt === null ? ' · Open at last update' : ' · Ended ' + formatCycleTime.format(cycleEnd)) : '');
         setText('nutrition-cycle-update', hasTiming ? 'Last WHOOP update ' + formatCycleTime.format(cycleUpdate)
           + (cycle.stale === true ? ' · Over 24 hours ago' : '') : '');
+        const kcalLabel = value => wholeKcal.format(value) + ' kcal';
+        const todayIntake = validMacros(nutrition.totals, false) && ['available', 'partial'].includes(nutrition.mealStatus)
+          ? 'Today, you logged ' + kcalLabel(nutrition.totals.calories)
+            + (nutrition.mealStatus === 'partial' ? ' (subtotal).' : '.')
+          : nutrition.mealStatus === 'no_records' ? 'No meals logged today.' : 'Today’s logged intake is unavailable.';
+        setText('nutrition-review-today', todayIntake);
+        setText('nutrition-review-pending', hasTiming && cycle.endAt === null
+          ? 'The latest saved WHOOP cycle was open at its last update. '
+            + (hasEstimate ? 'Its burn estimate is provisional.' : 'No burn estimate is saved.')
+          : hasTiming && cycle.status === 'missing_energy'
+            ? 'The latest saved WHOOP cycle ended without a saved burn score.' : '');
+
+        const review = nutrition.cycleReview;
+        const pair = review?.latest;
+        const pairStart = new Date(pair?.startAt);
+        const pairEnd = new Date(pair?.endAt);
+        const hasPair = Number.isFinite(pairStart.valueOf()) && pairEnd > pairStart &&
+          Number.isFinite(pair?.estimatedKcal) && pair.estimatedKcal >= 0;
+        document.getElementById('nutrition-cycle-pair').hidden = !hasPair;
+        setText('nutrition-review-missing', hasPair ? '' : 'No recent completed, scored WHOOP cycle can be paired.');
+        if (hasPair) {
+          const intake = pair.loggedIntake;
+          const showIntake = Number.isFinite(intake?.kcal) && intake.kcal >= 0;
+          setText('nutrition-pair-window', formatCycleTime.format(pairStart) + ' – ' + formatCycleTime.format(pairEnd));
+          setText('nutrition-pair-intake', showIntake ? kcalLabel(intake.kcal) + (intake.status === 'partial' ? ' subtotal' : '')
+            : intake?.status === 'no_records' ? 'No meals logged' : 'Unavailable');
+          setText('nutrition-pair-burn', kcalLabel(pair.estimatedKcal));
+          const updated = new Date(pair.providerUpdatedAt);
+          setText('nutrition-pair-update', Number.isFinite(updated.valueOf()) ? 'WHOOP updated ' + formatCycleTime.format(updated) : '');
+          setText('nutrition-pair-coverage', (showIntake ? intake.mealCount + (intake.mealCount === 1 ? ' saved meal. ' : ' saved meals. ') : '')
+            + (intake?.status === 'partial' ? 'Some entries need review or have unknown eating times or could not be verified. ' : '')
+            + 'Both use this cycle’s window. Unlogged intake is unknown.');
+        }
+
+        const weekPairs = review?.week;
+        const weekList = document.getElementById('nutrition-week-cycle-pairs');
+        const hasMatchedWeek = Array.isArray(weekPairs) && weekPairs.length >= 6;
+        weekList.hidden = !hasMatchedWeek;
+        weekList.replaceChildren();
+        setText('nutrition-week-match-coverage', hasMatchedWeek
+          ? weekPairs.length + ' consecutive scored cycles with usable saved meals in each. Full intake is unknown.'
+          : 'Weekly comparison needs at least six consecutive scored cycles covering nearly six days, with usable saved meals in each.');
+        setText('nutrition-week-match-window', hasMatchedWeek
+          ? formatCycleTime.format(new Date(weekPairs[0].startAt)) + ' – ' + formatCycleTime.format(new Date(weekPairs.at(-1).endAt)) : '');
+        if (hasMatchedWeek) {
+          for (const item of weekPairs) {
+            const row = document.createElement('li');
+            row.textContent = 'Ended ' + formatCycleTime.format(new Date(item.endAt)) + ' · Logged '
+              + kcalLabel(item.loggedIntake.kcal) + ' · WHOOP estimated ' + kcalLabel(item.estimatedKcal);
+            weekList.appendChild(row);
+          }
+        }
+        const weightTrend = nutrition.weightTrend;
+        const weightDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        const firstWeightDate = new Date(weightTrend?.startDate + 'T12:00:00Z');
+        const lastWeightDate = new Date(weightTrend?.endDate + 'T12:00:00Z');
+        const signedWeight = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+        setText('nutrition-weight-trend', Number.isFinite(weightTrend?.changeKg) && lastWeightDate > firstWeightDate
+          ? 'Manual weight change: ' + signedWeight.format(weightTrend.changeKg * poundsPerKg) + ' lb ('
+            + weightDate.format(firstWeightDate) + ' to ' + weightDate.format(lastWeightDate) + '). Compare weigh-ins taken under similar conditions.'
+          : 'Weight trend needs recent manual weigh-ins at least two weeks apart.');
         document.getElementById('nutrition-card').hidden = false;
       }
 `

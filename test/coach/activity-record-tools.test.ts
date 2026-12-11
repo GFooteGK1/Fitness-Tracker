@@ -5,6 +5,7 @@ import { mcpActivityFixture, mcpOwnerClient } from '../database/mcp-activity-fix
 import { createActivityRecordTool } from '@/app/lib/coach/activity-record-tools'
 import { canonicalActivityJson, validateActivityToolInput, type ActivityToolName } from '@/app/lib/coach/activity-record-contract'
 import { buildExternalPerformedWorkContext } from '@/app/lib/coach/external-performed-work-context'
+import { hasBoundEatingTime } from '@/app/lib/capture/meal-eating-time'
 import { normalizeActivity } from '@/app/lib/capture/normalize'
 import { sqlFile } from '../database/fixture'
 
@@ -75,6 +76,23 @@ describe('typed MCP persistence through installed owner RPCs and real PostgreSQL
     expect((await call('create_meal', input)).savedRecord.total_protein).toBe(26)
     await expect(call('amend_meal', { requestId: randomUUID(), entityId: first.receipt.entityId, expectedRevision: 2, changes: { items }, provenance: { fields: provenance(['items', 'quantities', 'macros']).fields } })).rejects.toThrow('estimated origin')
     const before = await count('meals'); await call('create_meal', { ...input, requestId: randomUUID() }); expect(await count('meals')).toBe(before + 1)
+  })
+
+  it('keeps a late date-only meal untimed until a corrected exact eating time is saved', async () => {
+    const record = meal()
+    const initial = await call('create_meal', { requestId: randomUUID(), record, provenance: mealProvenance() })
+    expect(hasBoundEatingTime(initial.provenance, initial.eventAt)).toBe(false)
+    const timeOnly = (timestamp: string) => ({
+      requestId: randomUUID(), entityId: initial.receipt.entityId, expectedRevision: 1, changes: { meal_timestamp: timestamp },
+      provenance: { fields: provenance(['meal_timestamp'], 'athlete_reported', 'corrected').fields },
+    })
+    await expect(call('amend_meal', timeOnly(record.meal_timestamp))).rejects.toThrow('estimated origin')
+    const input = timeOnly('2026-10-20T18:45:00.123456-05:00')
+    const amended = await call('amend_meal', input)
+    expect(amended.receipt.revision).toBe(2)
+    expect(hasBoundEatingTime(amended.provenance, '2026-10-20T23:45:00.123456Z')).toBe(true)
+    expect(hasBoundEatingTime(amended.provenance, record.meal_timestamp)).toBe(false)
+    expect((await call('amend_meal', input)).receipt).toEqual(amended.receipt)
   })
 
   it.each([

@@ -116,7 +116,7 @@ async function readReceipt(response: Response, id: string): Promise<BodyComposit
   const body: { entry?: BodyCompositionEntry } | null = await response.json().catch(() => null)
   const entry = body?.entry
   if (!entry || entry.id !== id || !/^\d{4}-\d{2}-\d{2}$/.test(entry.measuredOn)
-    || !Number.isFinite(entry.weightKg) || !Number.isFinite(entry.bodyFatPercent)
+    || !Number.isFinite(entry.weightKg) || (entry.bodyFatPercent !== null && !Number.isFinite(entry.bodyFatPercent))
     || typeof entry.createdAt !== 'string' || !Number.isFinite(Date.parse(entry.createdAt))) return null
   return entry
 }
@@ -182,7 +182,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
       original: entry,
       measuredOn: entry.measuredOn,
       weight: weightInput(entry.weightKg, factor),
-      bodyFat: String(entry.bodyFatPercent),
+      bodyFat: entry.bodyFatPercent === null ? '' : String(entry.bodyFatPercent),
     } : emptyDraft())
   }
 
@@ -205,10 +205,10 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
     const weightKg = original && weight === weightInput(original.weightKg, factor)
       ? original.weightKg
       : Number(weight) / factor
-    const bodyFatPercent = Number(bodyFat)
-    if (!measuredOn || measuredOn > today || !weight || !bodyFat || !Number.isFinite(weightKg)
-      || weightKg < 20 || weightKg > 500 || !Number.isFinite(bodyFatPercent) || bodyFatPercent <= 0 || bodyFatPercent >= 100) {
-      setFormError('Enter a valid weigh-in date, weight, and body-fat percentage.')
+    const bodyFatPercent = bodyFat === '' ? null : Number(bodyFat)
+    if ((bodyFatPercent === null && original?.bodyFatPercent !== null) || !measuredOn || measuredOn > today || !weight || !Number.isFinite(weightKg)
+      || weightKg < 20 || weightKg > 500 || (bodyFatPercent !== null && (!Number.isFinite(bodyFatPercent) || bodyFatPercent <= 0 || bodyFatPercent >= 100))) {
+      setFormError('Check the weigh-in date, weight, and body-fat percentage.')
       return
     }
 
@@ -227,7 +227,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
       const response = await fetch(endpoint, {
         method: original ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json', [ownerHeader]: ownerId },
-        body: JSON.stringify({ id, measuredOn, weightKg, bodyFatPercent, timezone, expected }),
+        body: JSON.stringify({ id, measuredOn, weightKg, weightUnit: unit, bodyFatPercent, timezone, expected }),
       })
       const entry = await readReceipt(response, id)
       // If the form has closed with the view, keep the ID for the next attempt.
@@ -243,7 +243,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
         } else if (response.status === 401 || response.status === 409) {
           setFormError('Your signed-in account changed. Reopen Nutrition before saving this weigh-in.')
         } else if (response.status === 400) {
-          setFormError('Check the weigh-in date and both measurements, then try again.')
+          setFormError('Check the weigh-in date and measurements, then try again.')
         } else {
           setFormError('Could not save your weigh-in. Your entries are still here. Try again.')
         }
@@ -251,7 +251,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
       }
 
       if (!entry || entry.measuredOn !== measuredOn || entry.weightKg !== Math.round(weightKg * 1000) / 1000
-        || entry.bodyFatPercent !== Math.round(bodyFatPercent * 100) / 100) {
+        || entry.bodyFatPercent !== (bodyFatPercent === null ? null : Math.round(bodyFatPercent * 100) / 100)) {
         setFormError('Could not confirm the save. Try again with the same values.')
         return
       }
@@ -288,7 +288,7 @@ export default function BodyCompositionTrends({ ownerId, units, openNew }: {
             </label>
             <label className="min-w-0 space-y-1">
               <span>Body fat (%)</span>
-              <input className={fieldClass} type="number" inputMode="decimal" step="any" required min={0} max={100} value={draft.bodyFat} onChange={event => updateDraft('bodyFat', event.target.value)} />
+              <input className={fieldClass} type="number" inputMode="decimal" step="any" required={draft.original?.bodyFatPercent !== null} min={0} max={100} value={draft.bodyFat} onChange={event => updateDraft('bodyFat', event.target.value)} />
             </label>
           </fieldset>
           {formError && <p role="alert" className="app-notice app-notice-error">{formError}</p>}
@@ -375,7 +375,7 @@ function TrendResults({ history, today, factor, unit, edit }: {
   edit?: (entry: BodyCompositionEntry) => void
 }) {
   const { entries, days, target } = history
-  const composition = summarizeComposition(entries)
+  const composition = history.composition ?? summarizeComposition(entries)
   const calories = summarizeCalories(days, target, today)
   const dates = days.map(day => day.date)
   const nutritionByDate = new Map(days.map(day => [day.date, day]))
@@ -402,17 +402,17 @@ function TrendResults({ history, today, factor, unit, edit }: {
         </div>
         {calories.averageTargetDelta !== null && (
           <div>
-            <dt>Average difference from target</dt>
+            <dt>Average difference from current target</dt>
             <dd className="font-semibold">{signedNumber.format(calories.averageTargetDelta)} kcal</dd>
           </div>
         )}
         {calories.withinTargetDays !== null && (
           <div>
-            <dt>Logged days within target{target.status === 'available' && ' (Â±' + number.format(target.tolerancePct) + '%)'}</dt>
+            <dt>Logged days within current target{target.status === 'available' && ' (Â±' + number.format(target.tolerancePct) + '%)'}</dt>
             <dd className="font-semibold">{calories.withinTargetDays} of {calories.loggedDays}</dd>
           </div>
         )}
-        <p className={'sm:col-span-full ' + subdued}>Calorie comparisons use completed days with usable logs and the current target. Today is shown as logged so far. Logs may cover only part of a day.</p>
+        <p className={'sm:col-span-full ' + subdued}>Calorie comparisons use completed days with usable logs and the current target. Historical targets could not be verified. Today is shown as logged so far. Logs may cover only part of a day.</p>
       </dl>
 
       <div className="grid gap-3 lg:grid-cols-3">
@@ -426,16 +426,17 @@ function TrendResults({ history, today, factor, unit, edit }: {
 
       <section className="app-panel space-y-3 p-4" aria-labelledby="weigh-in-history-heading">
         <h3 id="weigh-in-history-heading" className="text-lg font-semibold">Weigh-in history</h3>
-        {composition.weightChangeKg !== null && composition.bodyFatChangePoints !== null && (
-          <p className={subdued}>Across {composition.measuredDays} weigh-in days: {signedNumber.format(composition.weightChangeKg * factor)} {unit} and {signedNumber.format(composition.bodyFatChangePoints)} body-fat percentage points.</p>
+        {composition.weightChangeKg !== null && (
+          <p className={subdued}>Across {composition.measuredDays} weigh-in days: {signedNumber.format(composition.weightChangeKg * factor)} {unit}{composition.bodyFatChangePoints !== null && (' and ' + signedNumber.format(composition.bodyFatChangePoints) + ' body-fat percentage points')}.</p>
         )}
-        {entries.length === 0 ? <p className={subdued}>No weigh-ins in this period.</p> : (
+        {entries.length === 0 ? <p className={subdued}>{history.coverage?.composition.status === 'unavailable'
+          ? 'Saved weigh-ins are unavailable.' : 'No weigh-ins in this period.'}</p> : (
           <ul className="divide-y divide-gray-200 dark:divide-gray-700">
             {entries.map(entry => (
               <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="space-y-1">
                   <p><strong><time dateTime={entry.measuredOn}>{displayDate(entry.measuredOn, fullDate)}</time></strong></p>
-                  <p>{number.format(entry.weightKg * factor)} {unit} Â· {number.format(entry.bodyFatPercent)}% body fat</p>
+                  <p>{number.format(entry.weightKg * factor)} {unit} Â· {entry.bodyFatPercent === null ? 'Body fat unknown' : number.format(entry.bodyFatPercent) + '% body fat'}</p>
                   <p className={subdued}>{calorieLabel(nutritionByDate.get(entry.measuredOn))}{entry.measuredOn === today && nutritionByDate.get(today)?.status === 'logged' ? ' so far' : ''}</p>
                 </div>
                 <button type="button" disabled={!edit} className="app-secondary" onClick={() => edit?.(entry)}>Edit</button>
