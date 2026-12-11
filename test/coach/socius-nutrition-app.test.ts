@@ -2,6 +2,7 @@
 import { PostgrestClient } from '@supabase/postgrest-js'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseWhoopProviderInstant } from '../../app/lib/whoop/provider-timing'
 import { nutritionCardMarkup, nutritionRendererScript } from '../../app/lib/coach/nutrition-app-ui'
 import { createSociusNutritionTool, sociusNutritionTool } from '../../app/lib/coach/socius-nutrition-app'
 
@@ -17,7 +18,11 @@ const target = { user_id: owner, target_protein: 100, target_carbs: 200, target_
 const macroRow = { total_protein: 20, total_carbs: 30, total_fat: 10, total_calories: 290 }
 const meal = (index: number, timestamp = start, subject = owner) => ({
   id: '20000000-0000-4000-8000-' + String(index).padStart(12, '0'),
-  user_id: subject, meal_timestamp: timestamp, items: [], ...macroRow,
+  user_id: subject, meal_timestamp: timestamp, items: [], needs_review: false,
+  capture_revision: 1, capture_input_method: 'manual',
+  capture_provenance: { schemaVersion: 1, fields: { meal_timestamp: { origin: 'athlete_reported',
+    sourceReferences: ['socius:athlete-reported-eating-time:v1:' + parseWhoopProviderInstant(timestamp)!.us] } } },
+  ...macroRow,
 })
 
 const measured = {
@@ -56,11 +61,14 @@ function fixture(options: {
     if (table === 'daily_targets') return Response.json((options.targets ?? [target]).filter(belongs))
     if (table === 'body_composition_measurements') {
       expect(url.searchParams.get('select')).toBe('user_id,measured_on,weight_kg,body_fat_percent')
-      expect(url.searchParams.get('order')).toBe('measured_on.desc,created_at.desc,id.desc')
+      const bounds = url.searchParams.getAll('measured_on')
+      const since = bounds.find(bound => bound.startsWith('gte.'))?.slice(4)
+      expect(url.searchParams.get('order')).toBe('measured_on.' + (since ? 'asc' : 'desc') + ',created_at.desc,id.desc')
       expect(url.searchParams.get('limit')).toBe('1')
-      const until = url.searchParams.get('measured_on')?.slice(4) ?? ''
-      const rows = measurements.filter(row => belongs(row) && String(row.measured_on) <= until)
-        .sort((a, b) => String(b.measured_on).localeCompare(String(a.measured_on)) ||
+      const until = bounds.find(bound => bound.startsWith('lte.'))?.slice(4) ?? ''
+      const rows = measurements.filter(row => belongs(row) && String(row.measured_on) <= until &&
+          (!since || String(row.measured_on) >= since))
+        .sort((a, b) => (since ? 1 : -1) * String(a.measured_on).localeCompare(String(b.measured_on)) ||
           String(b.created_at).localeCompare(String(a.created_at)) || String(b.id).localeCompare(String(a.id)))
       return Response.json(rows.slice(0, 1))
     }
@@ -74,8 +82,10 @@ function fixture(options: {
       return Response.json(rows, { headers: { 'Content-Range': rows.length ? '0-' + (rows.length - 1) + '/' + rows.length : '*/0' } })
     }
     expect(table).toBe('meals')
-    expect(url.searchParams.get('select')).toBe('id,user_id,meal_timestamp,total_protein,total_carbs,total_fat,total_calories')
-    expect(url.searchParams.get('order')).toBe('meal_timestamp.desc,id.desc')
+    const select = url.searchParams.get('select')
+    const cyclePair = select?.includes('capture_provenance')
+    if (!cyclePair) expect(select).toBe('id,user_id,meal_timestamp,total_protein,total_carbs,total_fat,total_calories')
+    expect(url.searchParams.get('order')).toBe(cyclePair ? 'meal_timestamp.asc,id.asc' : 'meal_timestamp.desc,id.desc')
     expect(new Headers(init?.headers).get('prefer')).toContain('count=exact')
     expect(url.searchParams.get('limit')).toBe('1000')
     const filters = url.searchParams.getAll('meal_timestamp')
@@ -87,10 +97,15 @@ function fixture(options: {
     expect(Date.parse(from!)).toBeLessThan(Date.parse(until!))
     mealWindows.push({ start: from!, end: until! })
     if (options.brokenWindowStart === from) return Response.json({ message: 'private provider error' }, { status: 503 })
-    const matches = meals.filter(row => belongs(row) && Date.parse(String(row.meal_timestamp)) >= Date.parse(from!)
-      && Date.parse(String(row.meal_timestamp)) < Date.parse(until!))
+    const fromUs = parseWhoopProviderInstant(from)!.us
+    const untilUs = parseWhoopProviderInstant(until)!.us
+    const matches = meals.filter(row => {
+      const at = parseWhoopProviderInstant(row.meal_timestamp)?.us
+      return belongs(row) && at !== undefined && at >= fromUs && at < untilUs
+    })
       .sort((a, b) => Date.parse(String(b.meal_timestamp)) - Date.parse(String(a.meal_timestamp))
         || String(b.id).localeCompare(String(a.id)))
+    if (cyclePair) matches.reverse()
     const apiLimit = options.limitedWindowStart === from ? 1 : options.apiLimit ?? Infinity
     const rows = matches.slice(0, Math.min(Number(url.searchParams.get('limit')), apiLimit))
     const count = options.unknownCount ? '*' : matches.length
@@ -115,6 +130,7 @@ describe('SociusFit Nutrition tab', () => {
     expect((await tool.call({ timezone }))._meta.nutrition).toEqual({
       date: '2026-11-01', timezone,
       measurement: { status: 'no_records' }, whoopCycle: { status: 'no_records' },
+      cycleReview: { latest: null, week: null }, weightTrend: null,
       readAt: now, mealStatus: 'no_records', mealCount: 0,
       totals: { protein: 0, carbs: 0, fat: 0, calories: 0 },
       targetStatus: 'available', targets: { protein: 100, carbs: 200, fat: 50, calories: 1650 },
@@ -175,6 +191,8 @@ describe('SociusFit Nutrition tab', () => {
     expect(result._meta.nutrition.whoopCycle).toMatchObject({ status: 'open_at_update', estimatedKcal: 0, stale: true })
     render(result._meta.nutrition)
     expect(document.getElementById('nutrition-cycle-estimate')?.textContent).toBe('0 kcal so far')
+    expect(document.getElementById('nutrition-cycle-pair')?.hidden).toBe(true)
+    expect(document.getElementById('nutrition-review-missing')?.textContent).toContain('No recent completed, scored WHOOP cycle')
     expect(document.getElementById('nutrition-cycle-interval')?.textContent).toContain('Open at last update')
     expect(document.getElementById('nutrition-cycle-update')?.textContent).toContain('Over 24 hours ago')
 
@@ -185,6 +203,131 @@ describe('SociusFit Nutrition tab', () => {
     render(next._meta.nutrition)
     expect(document.getElementById('nutrition-cycle-estimate')?.textContent).toBe('WHOOP cycle energy is unavailable.')
     expect(document.getElementById('nutrition-cycle-update')?.textContent).not.toContain('Over 24 hours ago')
+    expect(document.getElementById('nutrition-review-pending')?.textContent).toContain('No burn estimate is saved.')
+  })
+
+  it('pairs the finished cycle across midnight and fall-back using exact half-open bounds', async () => {
+    const { tool, cycles, meals, fetch } = fixture()
+    const spansMidnight = {
+      ...cycle, provider_interval_start: '2026-10-31T23:00:00.000001-05:00',
+      provider_interval_end: '2026-11-01T06:00:00.000002-06:00',
+      provider_updated_at: '2026-11-01T12:30:00Z',
+    }
+    const open = {
+      ...cycle, cycle_id: '999992', provider_interval_start: spansMidnight.provider_interval_end,
+      provider_interval_end: null, provider_updated_at: '2026-11-01T20:00:00Z',
+      provider_score_state: 'PENDING_SCORE', kilojoules: null,
+    }
+    cycles.push(spansMidnight, open)
+    meals.push(meal(1, '2026-11-01T04:00:00.000000Z'), meal(2, '2026-11-01T04:00:00.000001Z'),
+      meal(3, '2026-11-01T12:00:00.000001Z'), meal(4, '2026-11-01T12:00:00.000002Z'),
+      meal(5, '2026-11-01T10:00:00Z', other))
+    const first = (await tool.call({ timezone }))._meta.nutrition
+    expect(first).toMatchObject({
+      totals: { calories: 580 },
+      whoopCycle: { status: 'missing_energy', endAt: null },
+      cycleReview: { latest: {
+        startAt: spansMidnight.provider_interval_start, endAt: spansMidnight.provider_interval_end,
+        loggedIntake: { status: 'available', kcal: 580, mealCount: 2 },
+      }, week: null },
+    })
+    expect(first.cycleReview.latest?.estimatedKcal).toBeCloseTo(1981, 0)
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('whoop_workouts'))).toBe(false)
+
+    // A late meal and a newer saved provider version replace the comparison.
+    meals.push(meal(6, '2026-11-01T04:45:00Z'))
+    Object.assign(spansMidnight, { kilojoules: '8368', provider_updated_at: '2026-11-01T21:30:00Z' })
+    const corrected = (await tool.call({ timezone }))._meta.nutrition
+    expect(corrected.cycleReview).toMatchObject({ latest: { estimatedKcal: 2000,
+      providerUpdatedAt: '2026-11-01T21:30:00Z', loggedIntake: { kcal: 870, mealCount: 3 } }, week: null })
+    expect((await tool.call({ timezone }))._meta.nutrition.cycleReview).toEqual(corrected.cycleReview)
+    cycles.push({ ...spansMidnight })
+    expect((await tool.call({ timezone }))._meta.nutrition.cycleReview).toEqual({ latest: null, week: null })
+  })
+
+  it('shows incomplete intake explicitly and withholds pairs for ambiguous cycle timing', async () => {
+    const { tool, cycles, meals } = fixture()
+    cycles.push(cycle)
+    const read = async () => (await tool.call({ timezone }))._meta.nutrition.cycleReview
+    expect(await read()).toMatchObject({ latest: { loggedIntake: { status: 'no_records', kcal: null } }, week: null })
+    meals.push({ ...meal(1), needs_review: true })
+    expect(await read()).toMatchObject({ latest: { loggedIntake: { status: 'partial', kcal: null } }, week: null })
+    meals.push({ ...meal(2), total_calories: null }, meal(3))
+    expect(await read()).toMatchObject({ latest: { loggedIntake: { status: 'partial', kcal: 290, mealCount: 1 } } })
+    meals.push({ ...meal(1) })
+    expect(await read()).toMatchObject({ latest: { loggedIntake: { status: 'unavailable', kcal: null } } })
+    cycles.push({ ...cycle, cycle_id: '999992', provider_interval_start: '2026-11-01T09:00:00Z',
+      provider_interval_end: null })
+    expect(await read()).toEqual({ latest: null, week: null })
+  })
+
+  it('requires a consecutive covered week and reports dated manual weight change separately', async () => {
+    vi.setSystemTime('2026-11-10T03:00:00Z')
+    const { tool, cycles, meals, measurements } = fixture()
+    const weekCycles = Array.from({ length: 6 }, (_, index) => ({
+      ...cycle, cycle_id: String(81000 + index), kilojoules: '8368',
+      provider_interval_start: new Date(Date.UTC(2026, 10, 3 + index, 11)).toISOString(),
+      provider_interval_end: new Date(Date.UTC(2026, 10, 4 + index, 11)).toISOString(),
+      provider_updated_at: new Date(Date.UTC(2026, 10, 4 + index, 12)).toISOString(),
+    }))
+    cycles.push(...weekCycles)
+    meals.push(...weekCycles.map((item, index) => meal(index + 1, item.provider_interval_start)))
+    measurements.push({ ...measured, measured_on: '2026-10-18', weight_kg: '86.82' },
+      { ...measured, measured_on: '2026-11-09', weight_kg: '84.82' },
+      { ...measured, measured_on: '2026-10-14', user_id: other, weight_kg: '450' })
+    const available = (await tool.call({ timezone }))._meta.nutrition
+    expect(available.weightTrend).toEqual({ startDate: '2026-10-18', endDate: '2026-11-09', changeKg: -2 })
+    expect(available.cycleReview.week).toHaveLength(6)
+    expect(available.cycleReview.week?.every(pair => pair.loggedIntake.kcal === 290 &&
+      pair.estimatedKcal === 2000 && pair.loggedIntake.mealCount === 1)).toBe(true)
+    expect(JSON.stringify(available.cycleReview)).not.toMatch(/81000|8368|surplus|deficit/)
+
+    meals[1].needs_review = true
+    expect((await tool.call({ timezone }))._meta.nutrition.cycleReview.week).toBeNull()
+    meals[1].needs_review = false
+    const [missing] = meals.splice(1, 1)
+    expect((await tool.call({ timezone }))._meta.nutrition.cycleReview.week).toBeNull()
+    meals.push(missing)
+    weekCycles[2].provider_interval_start = '2026-11-05T11:01:00Z'
+    expect((await tool.call({ timezone }))._meta.nutrition.cycleReview.week).toBeNull()
+    weekCycles[2].provider_interval_start = '2026-11-05T11:00:00Z'
+    weekCycles[4].provider_score_state = 'PENDING_SCORE'
+    expect((await tool.call({ timezone }))._meta.nutrition.cycleReview.week).toBeNull()
+    measurements.shift()
+    expect((await tool.call({ timezone }))._meta.nutrition.weightTrend).toBeNull()
+  })
+
+  it('does not count the part of an unusually long cycle before the local week toward coverage', async () => {
+    vi.setSystemTime('2026-11-10T03:00:00Z')
+    const { tool, cycles, meals } = fixture()
+    const shortWeek = Array.from({ length: 6 }, (_, index) => ({
+      ...cycle, cycle_id: String(82000 + index),
+      provider_interval_start: index === 0 ? '2026-10-20T10:00:00Z'
+        : new Date(Date.UTC(2026, 10, 3, 6 + index)).toISOString(),
+      provider_interval_end: new Date(Date.UTC(2026, 10, 3, 7 + index)).toISOString(),
+      provider_updated_at: '2026-11-03T20:00:00Z',
+    }))
+    cycles.push(...shortWeek)
+    meals.push(...shortWeek.map((item, index) => meal(index + 1, item.provider_interval_start)))
+    const review = (await tool.call({ timezone }))._meta.nutrition.cycleReview
+    expect(review.latest?.loggedIntake).toMatchObject({ status: 'available', kcal: 290 })
+    expect(review.week).toBeNull()
+  })
+
+  it('does not count a WHOOP cycle that ends exactly when the recent week begins', async () => {
+    vi.setSystemTime('2026-11-10T03:00:00Z')
+    const { tool, cycles, meals } = fixture()
+    const startsOnCutoff = Array.from({ length: 6 }, (_, index) => ({
+      ...cycle, cycle_id: String(83000 + index),
+      provider_interval_start: new Date(Date.UTC(2026, 10, 3, 6 + (index - 1) * 28)).toISOString(),
+      provider_interval_end: new Date(Date.UTC(2026, 10, 3, 6 + index * 28)).toISOString(),
+      provider_updated_at: new Date(Date.UTC(2026, 10, 3, 7 + index * 28)).toISOString(),
+    }))
+    cycles.push(...startsOnCutoff)
+    meals.push(...startsOnCutoff.map((item, index) => meal(index + 1, item.provider_interval_start)))
+    const review = (await tool.call({ timezone }))._meta.nutrition.cycleReview
+    expect(review.latest?.loggedIntake).toMatchObject({ status: 'available', kcal: 290 })
+    expect(review.week).toBeNull()
   })
 
   it('isolates a failed source and withholds unexpected foreign readings', async () => {

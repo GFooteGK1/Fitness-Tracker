@@ -5,6 +5,8 @@ import { activityToolSchemas, validateActivityToolInput, type ActivityToolName }
 import { activityRequestFingerprint, activityRequestKey } from './activity-request-identity'
 import { startWorkoutSaveObservation } from './workout-save-observation'
 import { normalizeActivity } from '../capture/normalize'
+import { bindEatingTime, hasBoundEatingTime } from '../capture/meal-eating-time'
+import { parseWhoopProviderInstant } from '../whoop/provider-timing'
 import { captureProvenance, type ActivityKind, type CaptureProvenance, type CaptureReceipt } from '../capture/contracts'
 import { CaptureError, freezeCapture, commitCaptureItem } from '../capture/service'
 import { normalizeMealTiming } from '../nutrition/meal-timing'
@@ -145,7 +147,7 @@ async function status(db: SupabaseClient, owner: string, id: string) {
     : { state: 'unconfirmed', requestId: id, absenceProvesNoWrite: false }
 }
 
-function provenanceFor(kind: ActivityKind, previous: unknown, provided: Record<string, any>, changed: string[], create: boolean): CaptureProvenance {
+function provenanceFor(kind: ActivityKind, previous: unknown, provided: Record<string, any>, changed: string[], create: boolean, replacesEatingTime = false): CaptureProvenance {
   const prior = contextObject(previous) && previous.schemaVersion === 1 && contextObject(previous.fields)
     ? structuredClone(previous) as unknown as CaptureProvenance : captureProvenance(kind, 'legacy_unknown')
   const required = [...new Set(changed.flatMap(key => key === 'blocks' ? ['blocks', 'quantities'] : key === 'items' ? ['items', 'quantities', 'macros'] : [key]))]
@@ -162,7 +164,9 @@ function provenanceFor(kind: ActivityKind, previous: unknown, provided: Record<s
       : ['items', 'quantities', 'macros'].includes(key) && kind === 'meal' ? ['items', 'quantities', 'macros'] : [key]
     const estimated = Object.entries(prior.fields).some(([path, source]) => source.origin === 'model_estimated'
       && roots.some(root => path === root || path.startsWith(`${root}[`) || path.startsWith(`${root}.`)))
-    if (estimated && provided.fields[key].origin !== 'model_estimated') {
+    const newEatingTime = key === 'meal_timestamp' && replacesEatingTime && provided.fields[key].origin === 'athlete_reported' &&
+      provided.fields[key].reviewState === 'corrected'
+    if (estimated && provided.fields[key].origin !== 'model_estimated' && !newEatingTime) {
       throw new CoachingContextError(400, 'Correction cannot erase an estimated origin; retain model_estimated and update its reviewState')
     }
   }
@@ -200,7 +204,13 @@ async function write(db: SupabaseClient, owner: string, name: ActivityToolName, 
       throw new CoachingContextError(409, 'Retained workout block format is unsupported by the installed audited correction contract. No workout correction was made. A separate persistence extension is required; do not infer or replace untouched performed work.')
     }
   }
-  provenance ??= provenanceFor(kind, prior?.capture_provenance, input.provenance, fields, create)
+  const reportedTime = kind === 'meal' ? parseWhoopProviderInstant(changes.meal_timestamp) : null
+  const replacesEatingTime = !!reportedTime && reportedTime.us !== parseWhoopProviderInstant(prior?.meal_timestamp)?.us
+  provenance ??= provenanceFor(kind, prior?.capture_provenance, input.provenance, fields, create, replacesEatingTime)
+  if (reportedTime && (!create || !ledger.frozen_items ||
+      hasBoundEatingTime(ledger.frozen_items[0]?.provenance, reportedTime.raw))) {
+    bindEatingTime(provenance, reportedTime.raw)
+  }
   if (changes.setMeasurements) {
     const patched = patchSetMeasurements(prior!.blocks, changes.setMeasurements, provenance)
     changes.blocks = patched.blocks; provenance = patched.provenance; delete changes.setMeasurements

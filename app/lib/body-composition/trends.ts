@@ -5,7 +5,7 @@ export type BodyCompositionEntry = {
   id: string
   measuredOn: string
   weightKg: number
-  bodyFatPercent: number
+  bodyFatPercent: number | null
   createdAt: string
 }
 
@@ -24,6 +24,9 @@ export type BodyCompositionHistory = {
   days: NutritionDay[]
   target: NutritionTarget
   whoopEnergy?: WhoopCycleEnergy
+  calories?: ReturnType<typeof summarizeCalories>
+  composition?: ReturnType<typeof summarizeComposition>
+  coverage?: { composition: { status: string } }
 }
 
 type MealCalories = { date: string; calories: number | null; needsReview?: boolean }
@@ -85,7 +88,8 @@ export function summarizeComposition(entries: readonly BodyCompositionEntry[]) {
     first,
     latest,
     weightChangeKg: canCompare ? latest.weightKg - first.weightKg : null,
-    bodyFatChangePoints: canCompare ? latest.bodyFatPercent - first.bodyFatPercent : null,
+    bodyFatChangePoints: canCompare && latest.bodyFatPercent !== null && first.bodyFatPercent !== null
+      ? latest.bodyFatPercent - first.bodyFatPercent : null,
   }
 }
 

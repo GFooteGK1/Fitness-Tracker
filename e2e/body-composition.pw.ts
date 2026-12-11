@@ -155,6 +155,7 @@ test('Nutrition saves dated weigh-ins, reads them back and preserves calorie cov
   await expect(history.getByRole('listitem')).toHaveCount(2)
   await expect(readout('Average logged calories')).toContainText('2,000 kcal')
   await expect(readout('Current daily calorie target')).toContainText('2,150 kcal')
+  await expect(page.getByText(/Historical targets could not be verified/)).toBeVisible()
   await expect(readout('Logged calorie days')).toHaveText('2 of 29')
   const whoop = page.getByRole('region', { name: 'WHOOP estimated calories burned' })
   await expect(whoop).toContainText('1 of 3 saved cycles with timing')

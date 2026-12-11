@@ -18,6 +18,7 @@ const row = {
   id, user_id: owner, measured_on: input.measuredOn,
   weight_kg: '91.123', body_fat_percent: '19.25', created_at: createdAt
 }
+const writeRow = { ...row, nutrition_revision: id, measured_timezone: input.timezone, weight_input_unit: null }
 const entry = { id, measuredOn: input.measuredOn, weightKg: 91.123, bodyFatPercent: 19.25, createdAt }
 const expected = { measuredOn: entry.measuredOn, weightKg: entry.weightKg, bodyFatPercent: entry.bodyFatPercent }
 
@@ -213,7 +214,9 @@ it('fails closed on a cross-owner observation and on malformed source coverage',
     if (url.pathname.endsWith('/body_composition_measurements')) return json([{ ...row, user_id: otherOwner }], 200, '0-0/1')
     return json([], 200, '*/0')
   })
-  expect((await GET(read())).status).toBe(503)
+  const foreign = await GET(read())
+  expect(foreign.status).toBe(200)
+  expect(await foreign.json()).toMatchObject({ entries: [], coverage: { composition: { status: 'unavailable' } } })
 
   client(url => {
     if (url.pathname.endsWith('/daily_targets')) return json([])
@@ -234,14 +237,15 @@ it('inserts once, verifies a same-payload retry, and rejects a different payload
   client((url, request) => {
     if (request.method === 'POST') {
       expect(JSON.parse(String(request.body))).toEqual({
-        id, measured_on: input.measuredOn, weight_kg: 91.123, body_fat_percent: 19.25
+        id, measured_on: input.measuredOn, weight_kg: 91.123, body_fat_percent: 19.25,
+        measured_timezone: input.timezone, weight_input_unit: null
       })
       attempts++
       return attempts === 1 ? json(row, 201) : json({ code: '23505', message: 'duplicate key' }, 409)
     }
     expect(url.searchParams.get('id')).toBe('eq.' + id)
     expect(url.searchParams.get('user_id')).toBe('eq.' + owner)
-    return json([{ ...row, weight_kg: attempts === 3 ? 100 : row.weight_kg }])
+    return json([{ ...writeRow, weight_kg: attempts === 3 ? 100 : row.weight_kg }])
   })
   for (const status of [201, 200]) {
     const result = await POST(write('POST'))
@@ -254,19 +258,21 @@ it('inserts once, verifies a same-payload retry, and rejects a different payload
 })
 
 it('updates only owned values at the expected version and preserves the creation timestamp', async () => {
+  let saved: typeof writeRow | null = null
   client((url, request) => {
     expect(url.searchParams.get('user_id')).toBe('eq.' + owner)
-    if (request.method === 'GET') return json([])
+    if (request.method === 'GET') return json(url.searchParams.get('id') === 'eq.' + id && saved ? [saved] : [])
     expect(request.method).toBe('PATCH')
     expect(url.searchParams.get('measured_on')).toBe('eq.' + entry.measuredOn)
     expect(url.searchParams.get('weight_kg')).toBe('eq.' + entry.weightKg)
     expect(url.searchParams.get('body_fat_percent')).toBe('eq.' + entry.bodyFatPercent)
     const values = JSON.parse(String(request.body))
-    expect(values).toEqual({ measured_on: '2026-03-07', weight_kg: 90, body_fat_percent: 19.25 })
+    expect(values).toEqual({ measured_on: '2026-03-07', weight_kg: 90, body_fat_percent: 19.25,
+      measured_timezone: input.timezone, weight_input_unit: null })
     expect(new Headers(request.headers).get('Accept')).toBe('application/vnd.pgrst.object+json')
-    return url.searchParams.get('id') === 'eq.' + id
-      ? json({ ...row, ...values })
-      : json({ code: 'PGRST116', details: 'The result contains 0 rows' }, 406)
+    if (url.searchParams.get('id') !== 'eq.' + id) return json({ code: 'PGRST116', details: 'The result contains 0 rows' }, 406)
+    saved = { ...writeRow, ...values }
+    return json({ id })
   })
   const edited = { ...input, measuredOn: '2026-03-07', weightKg: 90, expected }
   const result = await PATCH(write('PATCH', edited, { 'Content-Type': 'application/json; charset=utf-8', Origin: 'http://localhost' }))
@@ -276,7 +282,7 @@ it('updates only owned values at the expected version and preserves the creation
 })
 
 it('replays a lost correction response and returns the newer owned entry on a concurrent edit', async () => {
-  let current = { ...row, weight_kg: '90.000' }
+  let current = { ...writeRow, weight_kg: '90.000' }
   client((url, request) => {
     expect(url.searchParams.get('user_id')).toBe('eq.' + owner)
     expect(url.searchParams.get('id')).toBe('eq.' + id)
@@ -289,7 +295,7 @@ it('replays a lost correction response and returns the newer owned entry on a co
   expect(replay.status).toBe(200)
   expect(await replay.json()).toEqual({ entry: { ...entry, weightKg: 90 } })
 
-  current = { ...row, weight_kg: '88.000' }
+  current = { ...writeRow, weight_kg: '88.000' }
   const conflict = await PATCH(write('PATCH', body))
   expect(conflict.status).toBe(409)
   expect(await conflict.json()).toEqual({

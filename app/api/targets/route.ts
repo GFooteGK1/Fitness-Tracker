@@ -251,6 +251,7 @@ export async function PUT(request: NextRequest) {
       updateData.tolerance_pct = tolerancePct
     }
 
+    let expectedRevision: string | undefined
     if (hasMacroUpdate) {
       let protein = updateData.target_protein
       let carbs = updateData.target_carbs
@@ -259,11 +260,11 @@ export async function PUT(request: NextRequest) {
       if (protein === undefined || carbs === undefined || fat === undefined) {
         const { data: existingTargets, error: existingTargetsError } = await supabase
           .from('daily_targets')
-          .select('target_protein, target_carbs, target_fat')
+          .select('target_protein, target_carbs, target_fat, nutrition_revision')
           .eq('user_id', user.id)
           .single()
 
-        if (existingTargetsError) {
+        if (existingTargetsError || typeof existingTargets?.nutrition_revision !== 'string') {
           console.error('Error fetching existing daily targets for calorie calculation:', existingTargetsError)
           return NextResponse.json(
             { error: 'Failed to update daily targets' },
@@ -271,6 +272,7 @@ export async function PUT(request: NextRequest) {
           )
         }
 
+        expectedRevision = existingTargets.nutrition_revision
         protein = protein ?? parseFloat(existingTargets.target_protein)
         carbs = carbs ?? parseFloat(existingTargets.target_carbs)
         fat = fat ?? parseFloat(existingTargets.target_fat)
@@ -286,14 +288,16 @@ export async function PUT(request: NextRequest) {
       )
     }
 
-    const { data, error } = await supabase
-      .from('daily_targets')
-      .update(updateData)
-      .eq('user_id', user.id)
-      .select()
-      .single()
+    const ownedUpdate = supabase.from('daily_targets').update(updateData).eq('user_id', user.id)
+    const { data, error } = expectedRevision
+      ? await ownedUpdate.eq('nutrition_revision', expectedRevision).select().maybeSingle()
+      : await ownedUpdate.select().single()
 
-    if (error) {
+    if (expectedRevision && !error && !data) {
+      return NextResponse.json({ error: 'Daily targets changed. Reload before trying again.' }, { status: 409 })
+    }
+
+    if (error || !data) {
       console.error('Error updating daily targets:', error)
       return NextResponse.json(
         { error: 'Failed to update daily targets' },

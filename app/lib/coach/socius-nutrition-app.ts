@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { MacroTotals } from '../types/food-tracking'
 import { formatUTCAsLocalDateInZone, getZonedDateWindow } from '../timezone-utils'
-import { readWhoopCycleEnergy } from '../whoop/cycle-energy'
+import { readWhoopCycleEnergy, type WhoopCycleEnergy } from '../whoop/cycle-energy'
+import { readNutritionCycleReview } from './nutrition-cycle-review'
 import { readOwnedCurrentTargets, readOwnedMealTotals, readStoredDecimal } from '../owned-nutrition-read'
 import { CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
@@ -26,18 +27,19 @@ type NutritionMeasurement = MissingReading | {
   status: 'available'
   measuredOn: string
   weightKg: number
-  bodyFatPercent: number
+  bodyFatPercent: number | null
 }
 
 const dayMs = 86_400_000
 const cycleLookbackDays = 30
 
-async function readLatestMeasurement(db: SupabaseClient, owner: string, localDate: string): Promise<NutritionMeasurement> {
+async function readMeasurement(db: SupabaseClient, owner: string, localDate: string, since?: string): Promise<NutritionMeasurement> {
   try {
-    const { data, error } = await db.from('body_composition_measurements')
+    const query = db.from('body_composition_measurements')
       .select('user_id,measured_on,weight_kg,body_fat_percent')
       .eq('user_id', owner).lte('measured_on', localDate)
-      .order('measured_on', { ascending: false }).order('created_at', { ascending: false })
+    const { data, error } = await (since ? query.gte('measured_on', since) : query)
+      .order('measured_on', { ascending: since !== undefined }).order('created_at', { ascending: false })
       .order('id', { ascending: false }).limit(1)
     if (error || !Array.isArray(data) || data.length > 1) return { status: 'unavailable' }
     if (data.length === 0) return { status: 'no_records' }
@@ -48,9 +50,9 @@ async function readLatestMeasurement(db: SupabaseClient, owner: string, localDat
     const weightKg = readStoredDecimal(row?.weight_kg)
     const bodyFatPercent = readStoredDecimal(row?.body_fat_percent)
     if (row?.user_id !== owner || typeof measuredOn !== 'string' || !Number.isFinite(date.getTime()) ||
-        date.toISOString().slice(0, 10) !== measuredOn || measuredOn > localDate ||
+        date.toISOString().slice(0, 10) !== measuredOn || measuredOn > localDate || (since && measuredOn < since) ||
         weightKg === null || weightKg < 20 || weightKg > 500 ||
-        bodyFatPercent === null || bodyFatPercent <= 0 || bodyFatPercent >= 100) {
+        (row.body_fat_percent !== null && (bodyFatPercent === null || bodyFatPercent <= 0 || bodyFatPercent >= 100))) {
       return { status: 'unavailable' }
     }
     return { status: 'available', measuredOn, weightKg, bodyFatPercent }
@@ -59,13 +61,17 @@ async function readLatestMeasurement(db: SupabaseClient, owner: string, localDat
   }
 }
 
-async function readLatestCycle(db: SupabaseClient, owner: string, readAt: string) {
+function readRecentCycleEnergy(db: SupabaseClient, owner: string, readAt: string) {
   const now = Date.parse(readAt)
-  const energy = await readWhoopCycleEnergy(db, owner, {
+  return readWhoopCycleEnergy(db, owner, {
     startUtc: new Date(now - cycleLookbackDays * dayMs).toISOString(),
     endUtcExclusive: new Date(now + 1).toISOString(),
     asOf: readAt,
   })
+}
+
+function latestCycle(energy: WhoopCycleEnergy, readAt: string) {
+  const now = Date.parse(readAt)
   const cycle = energy.cycles.at(-1)
   if (energy.status !== 'available' || !cycle || cycle.status === 'outside_period') {
     return { status: energy.status === 'no_records' ? 'no_records' : 'unavailable' } satisfies MissingReading
@@ -88,7 +94,9 @@ type NutritionView = {
   targetStatus: 'available' | 'not_configured' | 'unavailable'
   targets: MacroTotals | null
   measurement: NutritionMeasurement
-  whoopCycle: Awaited<ReturnType<typeof readLatestCycle>>
+  whoopCycle: ReturnType<typeof latestCycle>
+  cycleReview: Awaited<ReturnType<typeof readNutritionCycleReview>>
+  weightTrend: { startDate: string; endDate: string; changeKg: number } | null
   weekToDate: {
     startDate: string
     endDate: string
@@ -127,6 +135,13 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
       const days = (monday.getUTCDay() + 6) % 7 + 1
       monday.setUTCDate(monday.getUTCDate() - days + 1)
       const weekStart = monday.toISOString().slice(0, 10)
+      const offsetDate = (daysAgo: number) => {
+        const date = new Date(window.startDate + 'T00:00:00Z')
+        date.setUTCDate(date.getUTCDate() - daysAgo)
+        return date.toISOString().slice(0, 10)
+      }
+      const recentWeek = getZonedDateWindow(offsetDate(6), window.startDate, timezone, 7)
+      const cycleEnergy = readRecentCycleEnergy(db, principal.subject, readAt)
       const dailyRead = readOwnedMealTotals(db, principal.subject, window)
       const readWeek = async () => {
         try {
@@ -136,12 +151,14 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
           return { status: 'unavailable', count: null, totals: null, loggedDays: null } as const
         }
       }
-      const [meals, targets, weekMeals, measurement, whoopCycle] = await Promise.all([
+      const [meals, targets, weekMeals, measurement, initialMeasurement, energy, cycleReview] = await Promise.all([
         dailyRead,
         readOwnedCurrentTargets(db, principal.subject),
         days === 1 ? dailyRead : readWeek(),
-        readLatestMeasurement(db, principal.subject, window.startDate),
-        readLatestCycle(db, principal.subject, readAt),
+        readMeasurement(db, principal.subject, window.startDate),
+        readMeasurement(db, principal.subject, window.startDate, offsetDate(28)),
+        cycleEnergy,
+        cycleEnergy.then(energy => readNutritionCycleReview(db, principal.subject, energy, recentWeek.startUtc, timezone, readAt)),
       ])
       const current = targets.status === 'available' ? targets.targets : null
       const dailyTargets = current ? {
@@ -152,6 +169,11 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
         fat: dailyTargets.fat * days, calories: dailyTargets.calories * days,
       } : null
       const weeklyTargets = cumulative && Object.values(cumulative).every(Number.isFinite) ? cumulative : null
+      const weightTrend = measurement.status === 'available' && initialMeasurement.status === 'available' &&
+        measurement.measuredOn >= recentWeek.startDate &&
+        Date.parse(measurement.measuredOn) - Date.parse(initialMeasurement.measuredOn) >= 14 * dayMs
+        ? { startDate: initialMeasurement.measuredOn, endDate: measurement.measuredOn,
+          changeKg: measurement.weightKg - initialMeasurement.weightKg } : null
       const nutrition: NutritionView = {
         date: window.startDate,
         timezone: window.timezone,
@@ -162,7 +184,9 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
         targetStatus: targets.status,
         targets: dailyTargets,
         measurement,
-        whoopCycle,
+        whoopCycle: latestCycle(energy, readAt),
+        cycleReview,
+        weightTrend,
         weekToDate: {
           startDate: weekStart, endDate: window.startDate, days,
           mealStatus: weekMeals.status, loggedDays: weekMeals.loggedDays, totals: weekMeals.totals,
