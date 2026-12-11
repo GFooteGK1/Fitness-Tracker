@@ -10,8 +10,8 @@ import { contextClient, contextNow, contextOwner } from '../fixtures/coaching-co
 const policy = { clientId: 'synthetic-client', issuer: 'https://synthetic-auth.invalid', resource: 'https://synthetic.invalid/api/mcp', resourceMetadataUrl: 'https://synthetic.invalid/.well-known/oauth-protected-resource/api/mcp' }
 const principal = (): VerifiedContextPrincipal => ({ ...policy, subject: contextOwner, role: 'authenticated', expiresAt: Date.parse(contextNow) + 60_000 })
 
-async function localMcp(authorize: AuthorizeContextRequest, jsonResponse = true, writesEnabled = false) {
-  const mcp = createCoachingContextMcpServer(authorize, policy, { writesEnabled })
+async function localMcp(authorize: AuthorizeContextRequest, jsonResponse = true, writesEnabled = false, todayEnabled = false) {
+  const mcp = createCoachingContextMcpServer(authorize, policy, { writesEnabled, todayEnabled })
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => 'synthetic-session', enableJsonResponse: jsonResponse })
   await mcp.connect(transport)
   let origin = ''
@@ -87,6 +87,29 @@ describe('official SDK MCP over loopback Streamable HTTP, synthetic owner only',
       }
       expect(traces).toHaveLength(priorReads)
     } finally { await host.close() }
+  })
+
+  it('lists a private feedback preview only for the enabled owner surface and never files it', async () => {
+    vi.stubEnv('SOCIUS_MCP_PROJECT_FEEDBACK_ENABLED', 'true')
+    const { db, writes } = contextClient()
+    const owner = await localMcp(async () => ({ principal: principal(), db }), true, false, true)
+    const other = await localMcp(async () => ({ principal: principal(), db }))
+    const name = 'draft_socius_project_feedback'
+    const draft = { title: 'Nutrition tab truncates calories', kind: 'bug', currentBehavior: 'The label clips on narrow screens.', desiredBehavior: 'Make the whole label readable.' }
+    try {
+      await owner.client.connect(owner.clientTransport)
+      await other.client.connect(other.clientTransport)
+      expect((await owner.client.listTools()).tools.find(t => t.name === name)?.annotations?.readOnlyHint).toBe(true)
+      expect((await other.client.listTools()).tools.some(t => t.name === name)).toBe(false)
+      await expect(other.client.callTool({ name, arguments: draft })).rejects.toMatchObject({ code: -32602 })
+      const result = await owner.client.callTool({ name, arguments: draft })
+      expect(result.structuredContent).toEqual({ status: 'draft_not_filed', project: 'socius', requestId: expect.stringMatching(/^[0-9a-f-]{36}$/), draft })
+      for (const args of [{ ...draft, transcript: 'synthetic personal context' }, { ...draft, title: 'a'.repeat(101) }, { ...draft, title: 'line one\nline two' }, { ...draft, desiredBehavior: ' ' }]) {
+        expect((await owner.client.callTool({ name, arguments: args })).isError).toBe(true)
+      }
+      expect(db.from).not.toHaveBeenCalled()
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await owner.close(); await other.close() }
   })
 
   it('rejects mutation tool names and arbitrary tool arguments over the protocol without domain reads', async () => {

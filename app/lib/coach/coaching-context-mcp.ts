@@ -20,6 +20,7 @@ import { createSessionDraftTools, legacySessionDraftResourceUris, prepareTodaySe
 import { confirmSociusNutritionChangeTool, createNutritionChangeTools, previewSociusNutritionChangeTool } from './nutrition-change-tools'
 import { nutritionWriteResource, nutritionWriteResourceContents } from './nutrition-write-card'
 import { readDailySessionDraft, saveDailySessionDraft } from './daily-session-draft'
+import { createSociusProjectFeedbackDraftTool, draftSociusProjectFeedbackTool } from './project-feedback-tool'
 
 /** One owner-bound server instance per authenticated request/session. No listener,
  * deployment, token verifier or OAuth grant is created here. The caller supplies
@@ -83,6 +84,8 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
   const nutritionChanges = nutrition && writesEnabled && process.env.SOCIUS_MCP_NUTRITION_WRITES_ENABLED === 'true'
     && nutritionSigningKey && /^[a-f0-9]{64}$/i.test(nutritionSigningKey)
     ? createNutritionChangeTools(authorize, policy, nutritionSigningKey) : null
+  const feedbackDraft = options.todayEnabled && process.env.SOCIUS_MCP_PROJECT_FEEDBACK_ENABLED === 'true'
+    ? createSociusProjectFeedbackDraftTool(authorize, policy) : null
   const activities = activityRecordTools.filter(tool => writesEnabled || tool.annotations.readOnlyHint)
   const server = new Server({ name: 'socius-coaching-context', version: '1.0.0' }, {
     capabilities: { tools: {}, ...(today ? { resources: {} } : {}) },
@@ -98,7 +101,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const tools = [coachingContextTool, coachingReferenceTool, activityHistoryTool, nutritionTrendsTool,
       ...(coachingRequirements ? [coachingProfileTool, saveCoachingRequirementTool] : []),
-      ...(sessionDraft ? [prepareTodaySessionDraftTool] : []), ...activities].map(descriptor => (
+      ...(sessionDraft ? [prepareTodaySessionDraftTool] : []), ...(feedbackDraft ? [draftSociusProjectFeedbackTool] : []), ...activities].map(descriptor => (
       { ...descriptor, securitySchemes, _meta: { securitySchemes } }
     ))
     const apps = today ? [sociusTodayTool, ...(saveCheckIn ? [saveSociusTodayCheckInTool] : []),
@@ -133,6 +136,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     const record = activities.find(descriptor => descriptor.name === name)
     const selected = {
       [coachingContextTool.name]: tool,
+      [draftSociusProjectFeedbackTool.name]: feedbackDraft,
       [coachingReferenceTool.name]: reference,
       [coachingProfileTool.name]: coachingRequirements?.read,
       [saveCoachingRequirementTool.name]: coachingRequirements?.save,
