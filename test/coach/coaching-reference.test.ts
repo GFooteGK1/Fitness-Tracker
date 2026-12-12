@@ -17,8 +17,8 @@ describe('versioned external coaching publication', () => {
     const result = readCoachingReference({})
     expect(result.selectedDomains).toEqual([])
     expect(result.reference.domains).toEqual({})
-    expect(result.version).toBe('external-coaching-0.3.1')
-    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-09', inheritedEvidenceReviewDate: '2026-10-17' })
+    expect(result.version).toBe('external-coaching-0.3.2')
+    expect(result.reference.review).toMatchObject({ interfaceReviewedAt: '2026-12-12', inheritedEvidenceReviewDate: '2026-10-17' })
     expect(result.reference.provenance.map(source => source.sourcePath)).toContain('docs/decisions/ADR-0039-chosen-llm-and-durable-context.md')
     expect(result.reference.supersession.scope).toBe('external_chosen_llm_interface_only')
     expect(result.reference.supersession.replacement).toContain('selected LLM authors programming')
@@ -91,6 +91,21 @@ describe('versioned external coaching publication', () => {
       url: 'https://www.sciencedirect.com/science/article/pii/S0765159716300296',
       scope: expect.stringContaining('did not test fixed-load rep endurance'),
     }))
+  })
+
+  it('adds optional yielding hold examples without changing the previous publication or programming guide', () => {
+    const oldReference = readCoachingReference({ version: 'external-coaching-0.3.1', domains: ['isometrics'] })
+    const current = readCoachingReference({ domains: ['isometrics'] })
+    expect(oldReference.contentHash).toBe('4e22dd2bc8cfa510197c7c38b17891471ea7fa490b37048e7750ab224722c792')
+    const oldIso = oldReference.reference.domains.isometrics ?? []
+    const additions = current.reference.domains.isometrics?.join(' ') ?? ''
+    for (const text of ['split-squat hold', 'single-leg calf hold', 'Copenhagen plank',
+      'single-leg hamstring bridge hold', '2 × 30 seconds', 'Not a default dose',
+      'side, rest, frequency and load unstated', 'not max intent']) {
+      expect(additions).toContain(text)
+    }
+    expect(oldIso.join(' ')).not.toContain('Copenhagen plank')
+    expect(current.reference.programmingGuide).toEqual(oldReference.reference.programmingGuide)
   })
 
   it('keeps the 0.3 publication immutable when the cardio chart becomes current', () => {
