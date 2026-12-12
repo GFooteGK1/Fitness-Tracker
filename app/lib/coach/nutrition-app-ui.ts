@@ -1,7 +1,28 @@
 export const nutritionStyles = String.raw`
     #nutrition-card { margin-top: .9rem; }
     #nutrition-card .socius-card-body { display: grid; gap: .65rem; }
-    #nutrition-progress, #nutrition-week-progress { display: grid; gap: .85rem; margin-block: .35rem; }
+    #nutrition-nav { display: flex; gap: .35rem; margin-bottom: .65rem; }
+    #nutrition-nav button { flex: 1; min-width: 0; padding-inline: .35rem; }
+    #nutrition-nav button[aria-pressed="false"] { color: var(--accent); border-color: var(--line); background: var(--surface); }
+    #nutrition-daily { padding: .85rem; }
+    #nutrition-progress, #nutrition-week-progress { display: grid; gap: .7rem; margin-block: .35rem; }
+    #nutrition-progress, #nutrition-meal-list { list-style: none; padding: 0; margin-inline: 0; }
+    #nutrition-progress .nutrition-macro-heading p { text-align: end; }
+    #nutrition-daily-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; }
+    #nutrition-log-meal { min-height: 44px; width: 100%; }
+    #nutrition-progress .nutrition-macro:first-child strong { font-size: 1.65rem; }
+    #nutrition-meals { margin-top: .85rem; }
+    #nutrition-meals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+    #nutrition-meal-list { display: grid; gap: .35rem; }
+    #nutrition-meal-list details { margin: 0; }
+    #nutrition-meal-list summary { padding-block: .55rem; }
+    .nutrition-meal-summary {
+      display: flex; flex: 1; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+      gap: .1rem .5rem; min-width: 0; overflow-wrap: anywhere;
+    }
+    .nutrition-meal-summary .muted { font-weight: 400; }
+    .nutrition-meal-items { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
+    #nutrition-log-feedback:empty { margin: 0; }
     #nutrition-saved-signals { margin-top: .65rem; }
     #nutrition-saved-signals .socius-card-body { gap: .9rem; }
     #nutrition-saved-signals section { min-width: 0; overflow-wrap: anywhere; }
@@ -31,19 +52,33 @@ export const nutritionStyles = String.raw`
 
 export const nutritionCardMarkup = String.raw`
     <div id="nutrition-card" hidden>
-      <details id="nutrition-daily" class="socius-card" open>
-        <summary><h2>Daily totals</h2></summary>
-        <div class="socius-card-body">
-          <time id="nutrition-date" class="muted"></time>
-          <p id="nutrition-meal-count" class="muted" hidden></p>
+      <nav id="nutrition-nav" aria-label="Nutrition views">
+        <button type="button" aria-controls="nutrition-today-panel" aria-pressed="true" data-nutrition-view="today">Today</button>
+        <button type="button" aria-controls="nutrition-week-panel" aria-pressed="false" data-nutrition-view="week">Week</button>
+        <button type="button" aria-controls="nutrition-trends-panel" aria-pressed="false" data-nutrition-view="trends">Trends</button>
+      </nav>
+      <div id="nutrition-today-panel">
+        <section id="nutrition-daily" class="socius-card" aria-labelledby="nutrition-date">
+          <div id="nutrition-daily-header">
+            <h2><time id="nutrition-date"></time></h2>
+            <p id="nutrition-macro-key" class="muted" hidden>Logged / target</p>
+          </div>
           <ul id="nutrition-progress" aria-label="Nutrition progress"></ul>
           <p id="nutrition-meal-note" class="muted" hidden></p>
           <p id="nutrition-target-note" class="muted" hidden></p>
-          <p class="muted">Totals reflect saved meals. Full-day intake is unknown.</p>
-          <time id="nutrition-read-at" class="muted"></time>
-        </div>
-      </details>
-      <details id="nutrition-week" class="socius-card" hidden>
+        </section>
+        <section id="nutrition-meals" aria-labelledby="nutrition-meals-title">
+          <div id="nutrition-meals-heading">
+            <h2 id="nutrition-meals-title">Meals</h2>
+            <p id="nutrition-meal-count" class="muted" hidden></p>
+          </div>
+          <ul id="nutrition-meal-list"></ul>
+          <p id="nutrition-meal-list-note" class="muted" hidden></p>
+        </section>
+      </div>
+      <div id="nutrition-week-panel" hidden>
+      <p id="nutrition-week-unavailable" class="muted" hidden>Week-to-date nutrition is unavailable.</p>
+      <details id="nutrition-week" class="socius-card" open hidden>
         <summary><h2>Week to date</h2></summary>
         <div id="nutrition-week-content" class="socius-card-body">
           <p id="nutrition-week-range" class="muted" hidden></p>
@@ -54,7 +89,9 @@ export const nutritionCardMarkup = String.raw`
           <p id="nutrition-week-target-note" class="muted" hidden></p>
         </div>
       </details>
-      <details id="nutrition-trends" class="socius-card">
+      </div>
+      <div id="nutrition-trends-panel" hidden>
+      <details id="nutrition-trends" class="socius-card" open>
         <summary><h2>Trends</h2></summary>
         <div class="socius-card-body">
           <div class="nutrition-pair-values" role="group" aria-label="Trends period">
@@ -112,14 +149,74 @@ export const nutritionCardMarkup = String.raw`
           </details>
         </div>
       </details>
+      </div>
+      <footer><time id="nutrition-read-at" class="muted"></time></footer>
     </div>
 `
 
 export const nutritionRendererScript = String.raw`
+      function renderNutritionMeals(nutrition, format, setText) {
+        const list = document.getElementById('nutrition-meal-list');
+        const meals = nutrition.mealList;
+        if (!Array.isArray(meals?.entries)) {
+          list.replaceChildren();
+          setText('nutrition-meal-list-note', nutrition.mealStatus === 'no_records' ? '' : 'Meal details are unavailable.');
+          return;
+        }
+        const openMeals = new Set(Array.from(list.querySelectorAll('details[open]'), el => el.dataset.meal));
+        const timingLabels = {
+          breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack',
+          pre_workout: 'Pre-workout', post_workout: 'Post-workout',
+        };
+        const rows = meals.entries.map(meal => {
+          const entry = document.createElement('li');
+          const details = document.createElement('details');
+          details.className = 'socius-card';
+          details.dataset.meal = meal.id;
+          details.open = openMeals.has(meal.id);
+
+          const summary = document.createElement('summary');
+          const labels = document.createElement('div');
+          labels.className = 'nutrition-meal-summary';
+          const title = document.createElement('span');
+          const timing = String(meal.timing || '').toLowerCase().replace('-', '_');
+          title.textContent = Object.hasOwn(timingLabels, timing) ? timingLabels[timing] : meal.items[0]?.food || 'Saved meal';
+          const values = document.createElement('span');
+          values.className = 'muted';
+          const label = (value, unit) => Number.isFinite(value) ? format.format(value) + ' ' + unit : '— ' + unit;
+          values.textContent = label(meal.calories, 'kcal') + ' · ' + label(meal.protein, 'g protein');
+          labels.append(title, values);
+          summary.append(labels);
+
+          const body = document.createElement('div');
+          body.className = 'socius-card-body';
+          const items = document.createElement('ul');
+          items.className = 'nutrition-meal-items';
+          for (const item of meal.items) {
+            const row = document.createElement('li');
+            row.textContent = item.food + (item.portion ? ' · ' + item.portion : '');
+            items.append(row);
+          }
+          if (meal.items.length) body.append(items);
+          if (!meal.items.length || !meal.itemsComplete) {
+            const note = document.createElement('p');
+            note.className = 'muted';
+            note.textContent = meal.items.length ? 'Some item details are unavailable.' : 'No item details saved.';
+            body.append(note);
+          }
+          details.append(summary, body);
+          entry.append(details);
+          return entry;
+        });
+        list.replaceChildren(...rows);
+        setText('nutrition-meal-list-note', meals.complete && nutrition.mealCount === meals.entries.length
+          ? '' : 'Some saved meals may be missing from this list.');
+      }
+
       function renderNutrition(nutrition) {
         const macros = [
-          ['protein', 'Protein', 'g'], ['carbs', 'Carbs', 'g'],
-          ['fat', 'Fat', 'g'], ['calories', 'Calories', 'kcal'],
+          ['calories', 'Calories', 'kcal'], ['protein', 'Protein', 'g'],
+          ['carbs', 'Carbs', 'g'], ['fat', 'Fat', 'g'],
         ];
         const validMacros = (values, isTarget) => values && macros.every(([key]) =>
           Number.isFinite(values[key]) && (isTarget ? values[key] > 0 : values[key] >= 0));
@@ -156,6 +253,7 @@ export const nutritionRendererScript = String.raw`
         const mealNotes = {
           partial: 'Showing a subtotal. Some saved meals or macro values are unavailable.',
           unavailable: 'Logged macro totals are unavailable.',
+          no_records: 'No meals logged today.',
         };
         const targetNotes = {
           not_configured: 'No macro targets are set.',
@@ -163,6 +261,7 @@ export const nutritionRendererScript = String.raw`
         };
         setText('nutrition-meal-note', mealNotes[nutrition.mealStatus] || '');
         setText('nutrition-target-note', targetNotes[nutrition.targetStatus] || '');
+        document.getElementById('nutrition-macro-key').hidden = nutrition.targetStatus !== 'available';
 
         const renderRows = (summary, id, weekly = false) => {
           const entries = macros.map(([key, label, unit]) => {
@@ -176,20 +275,36 @@ export const nutritionRendererScript = String.raw`
             const title = document.createElement('h3');
             title.textContent = label;
             const values = document.createElement('p');
-            const loggedLabel = summary.mealStatus === 'partial' ? ' subtotal' : ' logged';
-            const canCompare = logged !== null && target !== null && (!weekly || summary.mealStatus !== 'partial');
-            const percent = weekly && canCompare ? logged / target * 100 : null;
-            const comparison = Number.isFinite(percent) ? ' · ' + format.format(percent) + '%' : '';
-            values.textContent = [logged === null ? (weekly ? '— logged' : null) : unitValue(logged) + loggedLabel,
-              target === null ? (weekly ? '— target' : null) : unitValue(target) + ' target'].filter(Boolean).join(' / ') + comparison;
+            const loggedLabel = summary.mealStatus === 'partial' ? ' subtotal' : '';
+            const canCompare = logged !== null && target !== null && summary.mealStatus !== 'partial';
+            if (weekly) {
+              const percent = canCompare ? logged / target * 100 : null;
+              const comparison = Number.isFinite(percent) ? ' · ' + format.format(percent) + '%' : '';
+              values.textContent = (logged === null ? '— logged' : unitValue(logged) + (loggedLabel || ' logged'))
+                + ' / ' + (target === null ? '— target' : unitValue(target) + ' target') + comparison;
+            } else {
+              const amount = document.createElement('strong');
+              amount.textContent = logged === null ? '—' : unitValue(logged) + loggedLabel;
+              values.append(amount);
+              if (target !== null) values.append(' / ' + unitValue(target));
+              if (canCompare) {
+                const difference = target - logged;
+                const balance = document.createElement('span');
+                balance.className = 'muted';
+                balance.textContent = Math.abs(difference) < .05 ? 'Target met'
+                  : unitValue(Math.abs(difference)) + (difference > 0 ? ' left' : ' over');
+                values.append(document.createElement('br'), balance);
+              }
+            }
             header.append(title, values);
             row.append(header);
-            if (canCompare && (!weekly || Number.isFinite(percent))) {
+            if (canCompare) {
               const progress = document.createElement('progress');
               progress.max = target;
               progress.value = Math.min(logged, target);
               progress.setAttribute('aria-label', label + (weekly ? ' week-to-date progress' : ' progress'));
-              progress.setAttribute('aria-valuetext', values.textContent);
+              progress.setAttribute('aria-valuetext', weekly ? values.textContent
+                : unitValue(logged) + ' logged / ' + unitValue(target) + ' target');
               row.append(progress);
             }
             return row;
@@ -197,9 +312,11 @@ export const nutritionRendererScript = String.raw`
           document.getElementById(id).replaceChildren(...entries);
         };
         renderRows(nutrition, 'nutrition-progress');
+        renderNutritionMeals(nutrition, format, setText);
         const details = document.getElementById('nutrition-week');
         const week = nutrition.weekToDate;
         details.hidden = week === undefined;
+        document.getElementById('nutrition-week-unavailable').hidden = week !== undefined;
         if (week !== undefined) {
           const formatDay = new Intl.DateTimeFormat(undefined, {
             weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC',
@@ -220,7 +337,7 @@ export const nutritionRendererScript = String.raw`
             setText('nutrition-week-coverage', week.loggedDays === null ? 'Logged-day coverage is unavailable.'
               : week.loggedDays + ' of ' + elapsed + ' with saved meals.');
             setText('nutrition-week-basis', 'Current daily targets × ' + elapsed + '.');
-            setText('nutrition-week-meal-note', mealNotes[week.mealStatus] || '');
+            setText('nutrition-week-meal-note', week.mealStatus === 'no_records' ? '' : mealNotes[week.mealStatus] || '');
             setText('nutrition-week-target-note', targetNotes[week.targetStatus] || '');
             renderRows(week, 'nutrition-week-progress', true);
           } else {

@@ -433,6 +433,8 @@ ${trainingProgressMarkup}
 ${trainingHistoryCardMarkup}
     </section>
     <section id="nutrition-content" aria-labelledby="view-title" hidden>
+      <button id="nutrition-log-meal" type="button">Log meal</button>
+      <p id="nutrition-log-feedback" class="muted" role="status"></p>
       <p id="nutrition-load" class="muted" role="status"></p>
       <button id="nutrition-retry" type="button" hidden>Try again</button>
 ${nutritionCardMarkup}
@@ -1373,7 +1375,7 @@ ${mcpHostBridgeScript}
           }
           if (result?.isError || !result?._meta?.nutrition) throw new Error('Nutrition result missing');
           renderNutrition(result._meta.nutrition);
-          if (userRequested && byId('nutrition-trends').open) void loadNutritionTrends();
+          if (userRequested && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
           refreshButton.hidden = false;
           status.textContent = userRequested ? 'Nutrition totals refreshed.' : '';
         } catch {
@@ -1446,7 +1448,41 @@ ${mcpHostBridgeScript}
         }
       }
       byId('nutrition-trends').addEventListener('toggle', event => {
-        if (event.currentTarget.open && activeView === 'nutrition') void loadNutritionTrends();
+        if (event.currentTarget.open && activeView === 'nutrition' && !byId('nutrition-trends-panel').hidden) void loadNutritionTrends();
+      });
+      const nutritionButtons = Array.from(document.querySelectorAll('#nutrition-nav button'));
+      for (const button of nutritionButtons) {
+        button.addEventListener('click', () => {
+          if (button.getAttribute('aria-pressed') === 'true') return;
+          for (const option of nutritionButtons) {
+            option.setAttribute('aria-pressed', String(option === button));
+            byId(option.getAttribute('aria-controls')).hidden = option !== button;
+          }
+          if (button.dataset.nutritionView === 'trends' && byId('nutrition-trends').open) void loadNutritionTrends();
+        });
+      }
+      byId('nutrition-log-meal').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        const feedback = byId('nutrition-log-feedback');
+        const instructions = 'In SociusFit chat, send a photo or description of the meal you want to log.';
+        if (!hostSupportsDraft) {
+          feedback.textContent = instructions;
+          return;
+        }
+        button.disabled = true;
+        feedback.textContent = 'Opening meal logging in chat…';
+        try {
+          const result = await host.request('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: 'Help me log a meal. Ask me to share a photo or description of what I ate. This request contains no meal details.' }],
+          });
+          if (result?.isError) throw new Error('Meal logging could not open');
+          if (!host.closed) feedback.textContent = 'Meal logging requested. ' + instructions;
+        } catch {
+          if (!host.closed) feedback.textContent = instructions;
+        } finally {
+          if (!host.closed) button.disabled = false;
+        }
       });
       for (const days of [30, 90]) {
         byId('nutrition-trends-' + days).addEventListener('click', () => {
