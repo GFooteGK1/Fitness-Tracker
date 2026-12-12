@@ -3,7 +3,7 @@ import type { MacroTotals } from '../types/food-tracking'
 import { formatUTCAsLocalDateInZone, getZonedDateWindow } from '../timezone-utils'
 import { readWhoopCycleEnergy, type WhoopCycleEnergy } from '../whoop/cycle-energy'
 import { readNutritionCycleReview } from './nutrition-cycle-review'
-import { readOwnedCurrentTargets, readOwnedMealTotals, readStoredDecimal } from '../owned-nutrition-read'
+import { readOwnedCurrentTargets, readOwnedMealTotals, readOwnedMeals, readStoredDecimal } from '../owned-nutrition-read'
 import { CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 
@@ -84,12 +84,54 @@ function latestCycle(energy: WhoopCycleEnergy, readAt: string) {
   }
 }
 
+const dailyMealLimit = 24
+const dailyItemLimit = 20
+
+async function readDailyMealList(db: SupabaseClient, owner: string, window: ReturnType<typeof getZonedDateWindow>) {
+  try {
+    const { data, count, error } = await readOwnedMeals(db, owner, window, dailyMealLimit)
+    const start = Date.parse(window.startUtc), end = Date.parse(window.endUtcExclusive)
+    if (error || !data || data.length > dailyMealLimit || data.some(row => {
+      const at = Date.parse(row.meal_timestamp)
+      return typeof row.id !== 'string' || !row.id || !(at >= start && at < end)
+    }) || new Set(data.map(row => row.id)).size !== data.length) return null
+
+    const text = (value: unknown) => typeof value === 'string' ? value.trim().slice(0, 160) : ''
+    const macro = (value: unknown) => {
+      const stored = readStoredDecimal(value)
+      return stored !== null && stored >= 0 ? stored : null
+    }
+    return {
+      complete: count === data.length,
+      entries: data.map(row => {
+        const storedItems: unknown[] = Array.isArray(row.items) ? row.items : []
+        const items = storedItems.slice(0, dailyItemLimit).flatMap(item => {
+          if (!contextObject(item)) return []
+          const food = text(item.food)
+          return food ? [{ food, portion: text(item.portion) }] : []
+        })
+        return {
+          id: row.id,
+          timing: text(row.meal_timing),
+          calories: macro(row.total_calories),
+          protein: macro(row.total_protein),
+          items,
+          itemsComplete: Array.isArray(row.items) && items.length === storedItems.length,
+        }
+      }),
+    }
+  } catch {
+    return null
+  }
+}
+
 type NutritionView = {
   date: string
   timezone: string
   readAt: string
   mealStatus: 'no_records' | 'available' | 'partial' | 'unavailable'
   mealCount: number | null
+  mealList: Awaited<ReturnType<typeof readDailyMealList>>
   totals: MacroTotals | null
   targetStatus: 'available' | 'not_configured' | 'unavailable'
   targets: MacroTotals | null
@@ -151,7 +193,7 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
           return { status: 'unavailable', count: null, totals: null, loggedDays: null } as const
         }
       }
-      const [meals, targets, weekMeals, measurement, initialMeasurement, energy, cycleReview] = await Promise.all([
+      const [meals, targets, weekMeals, measurement, initialMeasurement, energy, cycleReview, mealList] = await Promise.all([
         dailyRead,
         readOwnedCurrentTargets(db, principal.subject),
         days === 1 ? dailyRead : readWeek(),
@@ -159,6 +201,8 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
         readMeasurement(db, principal.subject, window.startDate, offsetDate(28)),
         cycleEnergy,
         cycleEnergy.then(energy => readNutritionCycleReview(db, principal.subject, energy, recentWeek.startUtc, timezone, readAt)),
+        dailyRead.then(summary => summary.status === 'no_records' ? { complete: true, entries: [] }
+          : readDailyMealList(db, principal.subject, window)),
       ])
       const current = targets.status === 'available' ? targets.targets : null
       const dailyTargets = current ? {
@@ -180,6 +224,7 @@ export function createSociusNutritionTool(authorize: AuthorizeContextRequest, po
         readAt,
         mealStatus: meals.status,
         mealCount: meals.count,
+        mealList,
         totals: meals.totals,
         targetStatus: targets.status,
         targets: dailyTargets,
