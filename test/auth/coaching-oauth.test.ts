@@ -233,7 +233,7 @@ describe('owner OAuth bearer verification with real SDK JWT signatures and synth
       const reference = await client.callTool({ name: 'get_coaching_reference', arguments: { domains: ['conditioning'] } })
       expect(reference.isError, JSON.stringify(reference)).toBe(false)
       expect(reference.structuredContent).toMatchObject({
-        reference: { version: 'external-coaching-0.3.1', reference: { domains: { conditioning: expect.arrayContaining([
+        reference: { version: 'external-coaching-0.3.2', reference: { domains: { conditioning: expect.arrayContaining([
           expect.stringContaining('Air Bike for 100 m: 8/6 cal (M/F)'),
           expect.stringContaining('Match work time and RPE'),
         ]) } } },
