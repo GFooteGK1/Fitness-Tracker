@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject, parseCoachingContextRequest } from './coaching-context'
-import { projectCoachingContextRead, readCoachingContext } from './coaching-context-server'
+import { projectCoachingContextRead, readCoachingContext, readSessionDraftCoachingContext } from './coaching-context-server'
 
 /** Unwired tool adapter. An MCP host must supply request-local, cryptographically
  * verified authorization and an owner-scoped database client; tool input supplies neither.
@@ -60,7 +60,8 @@ function toolParams(input: unknown) {
   return params
 }
 
-export function createOwnedCoachingContextReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
+function createOwnedContextReader<T>(authorize: AuthorizeContextRequest, policy: ContextToolPolicy,
+  readContext: (db: SupabaseClient, params: URLSearchParams) => Promise<T>) {
   return async (input: unknown) => {
     try {
       const { principal, db } = await authorize()
@@ -79,12 +80,20 @@ export function createOwnedCoachingContextReader(authorize: AuthorizeContextRequ
           return typeof value === 'function' ? value.bind(target) : value
         },
       })
-      return await readCoachingContext(scoped, params)
+      return await readContext(scoped, params)
     } catch (error) {
       if (error instanceof CoachingContextError) throw error
       throw new CoachingContextError(503, 'Coaching context is unavailable')
     }
   }
+}
+
+export function createOwnedCoachingContextReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
+  return createOwnedContextReader(authorize, policy, readCoachingContext)
+}
+
+export function createOwnedSessionDraftContextReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
+  return createOwnedContextReader(authorize, policy, readSessionDraftCoachingContext)
 }
 
 export function createCoachingContextTool(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
