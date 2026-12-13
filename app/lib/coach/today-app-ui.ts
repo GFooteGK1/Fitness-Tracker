@@ -1,5 +1,6 @@
 import { activityRendererScript, activityStyles, mcpHostBridgeScript, trainingHistoryCardMarkup } from './activity-app-ui'
 import { nutritionCardMarkup, nutritionRendererScript, nutritionStyles } from './nutrition-app-ui'
+import { chartScript } from './nutrition-chart-ui'
 import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 import { trainingProgressMarkup, trainingProgressScript, trainingProgressStyles } from './training-progress-app-ui'
 
@@ -447,6 +448,7 @@ ${nutritionCardMarkup}
       const byId = id => document.getElementById(id);
 ${activityRendererScript}
 ${nutritionRendererScript}
+${chartScript}
 ${trainingProgressScript}
 ${mcpHostBridgeScript}
       const dashboardScroll = byId('dashboard-scroll');
@@ -1375,7 +1377,12 @@ ${mcpHostBridgeScript}
           }
           if (result?.isError || !result?._meta?.nutrition) throw new Error('Nutrition result missing');
           renderNutrition(result._meta.nutrition);
-          if (userRequested && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
+          const current = result._meta.nutrition;
+          const target = current.targetStatus === 'available' ? current.targets.calories : null;
+          const changed = target !== chartTarget || current.date !== chartDate;
+          chartTarget = target;
+          chartDate = current.date;
+          if ((userRequested || changed) && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
           refreshButton.hidden = false;
           status.textContent = userRequested ? 'Nutrition totals refreshed.' : '';
         } catch {
@@ -1393,6 +1400,8 @@ ${mcpHostBridgeScript}
 
       let trendsRequest = 0;
       let trendsDays = 30;
+      let chartTarget = null;
+      let chartDate = null;
       async function loadNutritionTrends() {
         const request = ++trendsRequest;
         const status = byId('nutrition-trends-status');
@@ -1441,6 +1450,11 @@ ${mcpHostBridgeScript}
             item.textContent = label;
             return item;
           }));
+          const charts = result._meta?.nutritionCharts;
+          const hasCharts = charts?.weeks?.length && Array.isArray(charts.measurements);
+          byId('trend-graphics').hidden = !hasCharts;
+          if (hasCharts) renderNutritionCharts(charts, facts, chartTarget);
+          else byId('trend-details').open = true;
           results.hidden = false;
           status.textContent = '';
         } catch {

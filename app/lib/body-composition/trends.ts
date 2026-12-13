@@ -72,13 +72,18 @@ function creationOrder(left: BodyCompositionEntry, right: BodyCompositionEntry):
   return fraction(left.createdAt) - fraction(right.createdAt) || left.id.localeCompare(right.id)
 }
 
-export function summarizeComposition(entries: readonly BodyCompositionEntry[]) {
+export function latestMeasurementsByDate(entries: readonly BodyCompositionEntry[]) {
   const latestByDate = new Map<string, BodyCompositionEntry>()
   for (const entry of entries) {
     const previous = latestByDate.get(entry.measuredOn)
     if (!previous || creationOrder(entry, previous) > 0) latestByDate.set(entry.measuredOn, entry)
   }
 
+  return latestByDate
+}
+
+export function summarizeComposition(entries: readonly BodyCompositionEntry[]) {
+  const latestByDate = latestMeasurementsByDate(entries)
   const dates = [...latestByDate.keys()].sort()
   const first = latestByDate.get(dates[0]) ?? null
   const latest = latestByDate.get(dates[dates.length - 1]) ?? null
