@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { CoachingOAuthConfig } from '../../app/lib/auth/coaching-oauth'
 import { handleCoachingMcp, type CoachingMcpDependencies } from '../../app/lib/coach/coaching-mcp-http'
+import { COACHING_CONTEXT_MAX_CHARACTERS } from '../../app/lib/coach/coaching-context'
 import { recommendationScope } from '../../app/lib/recommendations/context'
 import { coachingDecisionRows } from '../fixtures/coaching-decision-record'
 import { contextClient, contextRows, type ContextRows } from '../fixtures/coaching-context'
@@ -886,7 +887,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
     } finally { await client.close() }
   })
 
-  it('previews rest and recovery without writing and saves confirmed full rest for the current day', async () => {
+  it.each([{ oversized: false }, { oversized: true }])('previews and saves scheduled rest (oversized context: $oversized)', async ({ oversized }) => {
     vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
     const rows = seedRows()
     rows.coach_daily_checkins[0].check_in_revision = checkInRevision
@@ -905,6 +906,17 @@ describe('Today session draft over authenticated stateless MCP', () => {
     }))
     const { client, openClient, updateDraft, writes } = await connect({ rows, storeDrafts: true })
     try {
+      if (oversized) {
+        const readContext = () => client.callTool({ name: 'get_coaching_context', arguments: { tzOffset, days: 28 } })
+        const baseline = await readContext()
+        expect(baseline.isError).not.toBe(true)
+        expect(baseline.structuredContent).toHaveProperty('context')
+        const { context } = baseline.structuredContent as { context: unknown }
+        const baselineSize = JSON.stringify(context).length
+        rows.user_profiles[0].fitness_goals = 'x'.repeat(COACHING_CONTEXT_MAX_CHARACTERS - baselineSize + 100)
+        const rejected = await readContext()
+        expect(rejected).toMatchObject({ isError: true, content: [{ text: 'Coaching context exceeds the bounded response budget' }] })
+      }
       const prepared = await prepareReady(client, { tzOffset, expectedLocalDate: localDate, expectedCheckInRevision: checkInRevision, previewOnly: true })
       expect(prepared.evidence).toMatchObject({
         daySchedule: 'scheduled_rest', hasPlannedSession: false,

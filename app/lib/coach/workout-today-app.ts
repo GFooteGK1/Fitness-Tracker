@@ -9,7 +9,8 @@ import { historyFieldProvenance, type HistoryWorkoutRow } from './planning-histo
 import { stableStringify } from './rolling-weekly-contracts'
 import { projectTodayWorkoutRecommendation } from './today-workout-recommendation'
 
-type CoachingContext = Awaited<ReturnType<typeof readCoachingContext>>
+type CoachingContext = Pick<Awaited<ReturnType<typeof readCoachingContext>>,
+  'acceptedProgramming' | 'gaps' | 'localDate' | 'readCompletedAt' | 'performedWork'>
 type Work = ReturnType<typeof buildExternalPerformedWorkContext>
 type WorkRecord = Work['records'][number]
 type WorkoutHeader = Pick<HistoryWorkoutRow, 'id' | 'user_id' | 'workout_date' | 'created_at' | 'updated_at'
