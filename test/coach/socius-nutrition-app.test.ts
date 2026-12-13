@@ -87,7 +87,7 @@ function fixture(options: {
     if (!cyclePair) expect(select).toBe('id,user_id,meal_timestamp,total_protein,total_carbs,total_fat,total_calories')
     expect(url.searchParams.get('order')).toBe(cyclePair ? 'meal_timestamp.asc,id.asc' : 'meal_timestamp.desc,id.desc')
     expect(new Headers(init?.headers).get('prefer')).toContain('count=exact')
-    expect(url.searchParams.get('limit')).toBe('1000')
+    expect(url.searchParams.get('limit')).toBe(select?.includes('meal_timing') ? '24' : '1000')
     const filters = url.searchParams.getAll('meal_timestamp')
     expect(filters).toHaveLength(2)
     const from = filters.find(filter => filter.startsWith('gte.'))?.slice(4)
@@ -131,7 +131,7 @@ describe('SociusFit Nutrition tab', () => {
       date: '2026-11-01', timezone,
       measurement: { status: 'no_records' }, whoopCycle: { status: 'no_records' },
       cycleReview: { latest: null, week: null }, weightTrend: null,
-      readAt: now, mealStatus: 'no_records', mealCount: 0,
+      readAt: now, mealStatus: 'no_records', mealCount: 0, mealList: { complete: true, entries: [] },
       totals: { protein: 0, carbs: 0, fat: 0, calories: 0 },
       targetStatus: 'available', targets: { protein: 100, carbs: 200, fat: 50, calories: 1650 },
       weekToDate: { startDate: '2026-10-26', endDate: '2026-11-01', days: 7,
@@ -141,9 +141,12 @@ describe('SociusFit Nutrition tab', () => {
     expect(mealWindows).toHaveLength(2)
     expect(mealWindows).toEqual(expect.arrayContaining([{ start, end }, { start: weekStart, end }]))
 
-    meals.push({ ...meal(4, start), capture_input_method: 'manual' })
+    meals.push({ ...meal(4, start), capture_input_method: 'manual', meal_timing: 'breakfast',
+      items: [{ food: 'Eggs', portion: '2 large' }] })
     expect((await tool.call({ timezone }))._meta.nutrition).toMatchObject({
       mealStatus: 'available', mealCount: 1, totals: { protein: 20, carbs: 30, fat: 10, calories: 290 },
+      mealList: { complete: true, entries: [{ timing: 'breakfast', protein: 20, calories: 290,
+        items: [{ food: 'Eggs', portion: '2 large' }], itemsComplete: true }] },
     })
     meals.push({ ...meal(5, '2026-11-02T05:59:59.999Z'), capture_input_method: 'photo' })
     Object.assign(meals[3], { total_protein: 25, total_calories: 310, capture_revision: 2 })
@@ -177,7 +180,7 @@ describe('SociusFit Nutrition tab', () => {
     expect(document.getElementById('nutrition-measurement-source')?.textContent).toMatch(/Self-reported.*Oct 31/)
     expect(document.getElementById('nutrition-cycle-estimate')?.textContent).toBe('1,981 kcal')
     expect(document.getElementById('nutrition-cycle-interval')?.textContent).toMatch(/Cycle started .* Ended/)
-    expect(document.getElementById('nutrition-progress')?.textContent).toContain('290 kcal logged')
+    expect(document.getElementById('nutrition-progress')?.textContent).toContain('290 kcal / 1,650 kcal')
     expect(document.getElementById('nutrition-progress')?.textContent).not.toContain('1,981')
   })
 
@@ -472,7 +475,7 @@ describe('SociusFit Nutrition tab', () => {
     expect((await tool.call({ timezone }))._meta.nutrition).toMatchObject({ date: '2025-01-01', mealCount: 1,
       weekToDate: { startDate: '2024-12-30', endDate: '2025-01-01', days: 3, mealStatus: 'available', loggedDays: 2,
         totals: { protein: 40, carbs: 60, fat: 20, calories: 580 }, targets: { protein: 300, carbs: 600, fat: 150, calories: 4950 } } })
-    expect(mealWindows).toHaveLength(2)
+    expect(mealWindows).toHaveLength(3)
     expect(mealWindows).toEqual(expect.arrayContaining([{ start: weekBoundary, end: nextBoundary }, { start: dayBoundary, end: nextBoundary }]))
   })
 
@@ -609,12 +612,12 @@ describe('SociusFit Nutrition tab', () => {
     const protein = document.querySelector<HTMLProgressElement>('[aria-label="Protein progress"]')
     expect(protein?.getAttribute('aria-valuetext')).toBe('125 g logged / 100 g target')
     expect(protein?.value).toBe(100)
-    expect(document.body.textContent).toContain('Full-day intake is unknown.')
+    expect(document.getElementById('nutrition-progress')?.textContent).toContain('25 g over')
     expect(document.body.textContent).toContain('1 saved meal')
 
     render((await fixture({ brokenTable: 'meals' }).tool.call({ timezone }))._meta.nutrition)
     expect(document.querySelectorAll('progress')).toHaveLength(0)
     expect(document.getElementById('nutrition-meal-note')?.textContent).toBe('Logged macro totals are unavailable.')
-    expect(document.getElementById('nutrition-progress')?.textContent).toContain('100 g target')
+    expect(document.getElementById('nutrition-progress')?.textContent).toContain('— / 100 g')
   })
 })
