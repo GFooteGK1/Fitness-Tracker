@@ -53,3 +53,18 @@ energy to a cycle estimate. The read supplies no energy balance.
 The current nutrition target does not establish historical applicability.
 An explicit correction uses the canonical meal identity and revision or the
 manual measurement ID through its existing edit flow.
+
+## Weekly Nutrition charts, December 13, 2026
+
+The ChatGPT widget groups logged calories by Monday through Sunday in the
+requested zone. Count each scored, closed WHOOP cycle once by its local
+start date, including the whole estimate when it crosses Sunday night.
+Exclude overlaps and open cycles. Mark short windows, incomplete logs and
+gaps in cycle coverage. The two series share a weekly scale, not identical
+observation intervals. The existing exact cycle comparison remains separate.
+
+The shaded reference is the current daily calorie target times seven, plus
+or minus five percent. It does not reconstruct past targets or change saved
+tolerance. Chart metadata uses the complete owner-scoped read before the
+correction list is capped. Weight and optional body fat use the latest
+measurement on each local date.

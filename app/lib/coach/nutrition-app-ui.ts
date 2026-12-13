@@ -1,4 +1,7 @@
+import { chartMarkup, chartStyles } from './nutrition-chart-ui'
+
 export const nutritionStyles = String.raw`
+${chartStyles}
     #nutrition-card { margin-top: .9rem; }
     #nutrition-card .socius-card-body { display: grid; gap: .65rem; }
     #nutrition-nav { display: flex; gap: .35rem; margin-bottom: .65rem; }
@@ -99,14 +102,10 @@ export const nutritionCardMarkup = String.raw`
             <button type="button" id="nutrition-trends-90" aria-pressed="false">90 days</button>
           </div>
           <p id="nutrition-trends-status" role="status"></p>
-          <div id="nutrition-trends-results" hidden>
-            <p id="nutrition-trends-range"></p>
-            <ul id="nutrition-trends-facts"></ul>
-            <p class="muted">Saved meals may cover only part of your intake. WHOOP energy is estimated. Historical targets could not be verified.</p>
-          </div>
+${chartMarkup}
         </div>
       </details>
-      <details id="nutrition-review" class="socius-card" open>
+      <details id="nutrition-review" class="socius-card">
         <summary><h2 id="nutrition-review-heading">End-of-day review</h2></summary>
         <section class="socius-card-body" aria-labelledby="nutrition-review-heading">
         <p id="nutrition-review-today"></p>
@@ -124,7 +123,7 @@ export const nutritionCardMarkup = String.raw`
         </div>
         </section>
       </details>
-      <details id="nutrition-saved-signals" class="socius-card" open>
+      <details id="nutrition-saved-signals" class="socius-card">
         <summary><h2>Body composition and WHOOP</h2></summary>
         <div class="socius-card-body">
           <section aria-labelledby="nutrition-measurement-heading">

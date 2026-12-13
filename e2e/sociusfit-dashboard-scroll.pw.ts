@@ -417,13 +417,23 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(meal.getByText('Scrambled eggs · 2 large')).toBeVisible()
     })
 
-    test('opens 30- and 90-day Trends below Today and Week on a mobile host', async ({ page }) => {
+    test('compares weekly intake and burn, then switches the dated body charts to 90 days', async ({ page }) => {
       const requests: HostRequest['params'][] = []
       const widget = await openDashboard(page, request => {
         if (request.params?.name !== 'get_nutrition_trends') return defaultHostResponse(request)
         requests.push(request.params)
         const days = request.params.arguments?.days ?? 30
-        return { structuredContent: {
+        return { _meta: { nutritionCharts: {
+          weeks: [
+            { start: '2026-11-16', end: '2026-11-22', intake: 14420, loggedDays: 7, burn: 15670, cycles: 7 },
+            { start: date, end: date, intake: 887, loggedDays: 1, intakePartial: true, partialWeek: true,
+              burn: null, cycles: 0, burnPartial: true },
+          ],
+          measurements: [
+            { date: '2026-11-09', weightKg: 84, bodyFatPercent: 19 },
+            { date, weightKg: 82, bodyFatPercent: days === 30 ? 18.5 : null },
+          ],
+        } }, structuredContent: {
           window: { days, timezone: 'America/Chicago', startDate: days === 30 ? '2026-10-25' : '2026-08-26', endDate: date },
           calories: { averageLoggedCalories: 1920, loggedDays: 10, elapsedDays: days - 1,
             noRecordDays: days - 13, partialDays: 1, unavailableDays: 1 },
@@ -439,11 +449,28 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await expect(trends).toBeHidden()
       expect(requests).toHaveLength(0)
       await nav.getByRole('button', { name: 'Trends' }).tap()
+      await expect(trends.locator('.trend-band')).toBeVisible()
+      expect(await trends.locator('.trend-tick span').evaluateAll(labels =>
+        labels.every(label => label.clientHeight <= parseFloat(getComputedStyle(label).lineHeight) + 1))).toBe(true)
+      await expect(trends.locator('#trend-limit')).toContainText('13,899–15,362 kcal')
+      await expect(trends.locator('#trend-burn')).toHaveText('—')
+      await expect(trends.locator('#trend-intake')).toHaveText('887')
+      await expect(trends.locator('.trend-column.selected .intake.partial')).toHaveCount(1)
+      await trends.getByRole('button', { name: 'Previous week' }).tap()
+      await expect(trends.locator('#trend-intake')).toHaveText('14,420')
+      await expect(trends.locator('#trend-burn')).toHaveText('15,670')
+      await expect(trends.locator('#trend-week')).toHaveText('Nov 16 – Nov 22')
+      await expect(trends.locator('#trend-weight strong')).toHaveText('180.78 lb')
+      await expect(trends.locator('#trend-fat strong')).toHaveText('18.5%')
+      await expect(trends.locator('#nutrition-trends-facts')).toBeHidden()
+      expect(await widget.locator('#dashboard-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await trends.getByText('Data and coverage').tap()
       await expect(trends.getByText('10 of 29 completed days', { exact: false })).toBeVisible()
       await expect(trends.getByText('6 scored, closed cycles', { exact: false })).toBeVisible()
       await expect(trends.getByText('4 of 10 retrieved meals lack a verified eating time.')).toBeVisible()
       await expect(trends.getByText('Historical targets could not be verified.', { exact: false })).toBeVisible()
       await trends.getByRole('button', { name: '90 days' }).tap()
+      await expect(trends.locator('#trend-fat .trend-point')).toHaveCount(1)
       await expect(trends.getByText('10 of 89 completed days', { exact: false })).toBeVisible()
       await expect(trends.getByText(/lb from .* to/)).toBeVisible()
       await expect(trends.getByText(/body-fat percentage points/)).toHaveCount(0)
@@ -492,7 +519,9 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       const whoop = widget.getByRole('region', { name: 'WHOOP estimated calories burned' })
       await expect(summary).toBeVisible({ timeout: 3_000 })
       await expect(summary).toHaveText('Body composition and WHOOP')
-      await expect(savedCard).toHaveJSProperty('open', true)
+      await expect(savedCard).toHaveJSProperty('open', false)
+      await summary.tap()
+      await widget.locator('#nutrition-review > summary').tap()
       expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
       await expect(body.locator('#nutrition-measurement-values')).toHaveText('187 lb weight · 18.95% body fat', { timeout: 3_000 })
       await expect(widget.getByRole('heading', { name: 'End-of-day review' })).toBeVisible({ timeout: 3_000 })

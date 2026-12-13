@@ -87,6 +87,15 @@ it('returns 30 and 90 calendar-day evidence through the model-visible read-only 
     for (const days of [30, 90]) {
       const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days, timezone } })
       expect(result.isError).toBeFalsy()
+      expect(result._meta?.nutritionCharts).toMatchObject({
+        weeks: expect.arrayContaining([
+          expect.objectContaining({ start: '2026-10-26', end: '2026-11-01', intake: 1290,
+            loggedDays: 2, intakePartial: true, cycles: 1, burn: 8288.297 / 4.184, burnPartial: true }),
+          expect.objectContaining({ start: '2026-11-02', partialWeek: true, intake: null, burn: null }),
+        ]),
+        measurements: expect.arrayContaining([{ date: '2026-11-02', weightKg: 82, bodyFatPercent: 20.5 }]),
+      })
+      expect(result.structuredContent).not.toHaveProperty('nutritionCharts')
       expect(result.structuredContent).toMatchObject({
         window: { days, timezone, endDate: '2026-11-04', endAtExclusive: '2026-11-05T06:00:00.000Z' },
         calories: { elapsedDays: days - 1, loggedDays: 2, noRecordDays: days - 3, averageLoggedCalories: 645 },

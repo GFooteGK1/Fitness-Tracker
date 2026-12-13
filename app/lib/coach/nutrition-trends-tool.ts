@@ -1,4 +1,5 @@
 import { readNutritionTrends, trendsWindow, type TrendsRequest } from '../body-composition/read-trends'
+import { nutritionChartData } from './nutrition-chart-data'
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 
@@ -54,6 +55,7 @@ export function createNutritionTrendsTool(authorize: AuthorizeContextRequest, po
       }
       return {
         content: [{ type: 'text' as const, text: 'SociusFit saved nutrition trends. Describe the observed records and state their coverage and limits.' }],
+        _meta: { nutritionCharts: nutritionChartData(trends, window.today) },
         structuredContent,
       }
     },
