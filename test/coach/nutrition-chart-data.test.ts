@@ -33,6 +33,23 @@ it('excludes overlapping and open cycles and marks incomplete meal coverage', ()
   expect(weeks[0]).toMatchObject({ intake: 14000, intakePartial: true, burn: 12500, cycles: 5, burnPartial: true })
 })
 
+it('does not let an older open snapshot erase later closed cycles or change them across windows', () => {
+  const stale: WhoopEnergyCycle = { ...cycles[0], status: 'open_at_update', endAt: null }
+  const { weeks } = nutritionChartData({ ...history,
+    whoopEnergy: { status: 'available', cycles: [stale, ...cycles.slice(1)] },
+  }, date(10))
+  expect(weeks[0]).toMatchObject({ burn: 15000, cycles: 6, burnPartial: true })
+
+  const longer = nutritionChartData({ ...history,
+    days: [{ ...days[0], date: date(1) }, ...days],
+    whoopEnergy: { status: 'available', cycles: [
+      { ...stale, cycleId: '8', startAt: date(2) + 'T04:00:00Z' }, ...cycles,
+    ] },
+  }, date(10))
+  expect(longer.weeks[0]).toMatchObject({ burn: null, cycles: 0 })
+  expect(longer.weeks[1]).toEqual(nutritionChartData(history, date(10)).weeks[0])
+})
+
 it('keeps a zero log, marks Sunday in progress, and uses only the latest measurement on a date', () => {
   const entry = { id: 'one', measuredOn: date(6), weightKg: 80, bodyFatPercent: 15, createdAt: date(6) + 'T13:00:00Z' }
   const result = nutritionChartData({ ...history, days: days.map(day => ({ ...day, calories: 0 })),

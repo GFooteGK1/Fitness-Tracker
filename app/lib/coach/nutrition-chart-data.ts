@@ -25,9 +25,12 @@ export function nutritionChartData({ days, entries, whoopEnergy, window }: Histo
     start: parseWhoopProviderInstant(cycle.startAt)!.us,
     end: parseWhoopProviderInstant(cycle.endAt)?.us,
   }))
-  const usable = cycles.filter(cycle => cycle.status === 'closed' && cycle.end !== undefined &&
-    cycle.estimatedKcal !== null && !cycles.some(other => other !== cycle &&
-      other.start < cycle.end! && (other.end === undefined || other.end > cycle.start)))
+  // An open snapshot marks its week partial. It cannot establish an overlap with later cycles.
+  const usable = cycles.filter(cycle => {
+    const { start, end } = cycle
+    if (cycle.status !== 'closed' || end === undefined || cycle.estimatedKcal === null) return false
+    return !cycles.some(other => other !== cycle && other.end !== undefined && other.start < end && other.end > start)
+  })
 
   // The input dates are consecutive civil labels. Use UTC only to find the weekday of each label.
   const groups: History['days'][] = []
