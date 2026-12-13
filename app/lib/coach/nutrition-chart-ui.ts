@@ -155,7 +155,7 @@ export const chartScript = String.raw`
             ? (facts.coverage.meals.retrievalComplete ? 'No usable logs' : 'Unavailable')
             : w.loggedDays + (w.loggedDays === 1 ? ' day' : ' days') + (w.intakePartial ? ' · Partial' : ' logged');
           byId('trend-cycles').textContent = w.burn === null
-            ? (facts.whoopEnergy.status === 'unavailable' ? 'WHOOP unavailable' : 'No WHOOP cycles')
+            ? (facts.whoopEnergy.status === 'unavailable' ? 'WHOOP unavailable' : 'No usable WHOOP burn')
             : w.cycles + (w.cycles === 1 ? ' WHOOP cycle' : ' WHOOP cycles') + (w.burnPartial ? ' · Partial' : '');
         }
         previous.onclick = () => selectWeek(index - 1);

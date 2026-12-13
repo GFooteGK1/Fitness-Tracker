@@ -59,7 +59,9 @@ manual measurement ID through its existing edit flow.
 The ChatGPT widget groups logged calories by Monday through Sunday in the
 requested zone. Count each scored, closed WHOOP cycle once by its local
 start date, including the whole estimate when it crosses Sunday night.
-Exclude overlaps and open cycles. Mark short windows, incomplete logs and
+Exclude overlaps between known intervals and omit open cycles. An open
+snapshot marks its own week partial without invalidating later intervals.
+Mark short windows, incomplete logs and
 gaps in cycle coverage. The two series share a weekly scale, not identical
 observation intervals. The existing exact cycle comparison remains separate.
 
