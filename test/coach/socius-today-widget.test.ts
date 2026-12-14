@@ -89,6 +89,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
   supportsRecordsLink?: boolean
   draftSavingEnabled?: boolean
   savedDraft?: typeof recoveryDraft
+  sessionSaveKind?: string
   draftResponse?: 'reject' | 'error_result' | 'uncertain'
   hostContext?: Record<string, unknown>
   sessionEffort?: ReturnType<typeof projectTodayRecovery>['sessionEffort']
@@ -156,6 +157,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
       const session = options.draftSavingEnabled ? {
         sessionDraftStatus: draftHeld ? 'held' : checkIn && draft ? 'saved' : 'missing',
         sessionDraft: !draftHeld && checkIn ? draft : undefined,
+        sessionSaveKind: options.sessionSaveKind,
       } : {}
       const legacy = todayDate === date && options.savedRelativeCheckIn
         ? { status: 'saved', checkIn: options.savedRelativeCheckIn } : { status: 'missing' }
@@ -442,6 +444,21 @@ describe('SociusFit dashboard', () => {
     expect(element('saved-session-phases').textContent).toContain('Bike20 minutesEffort Easy · Rest None')
     expect(element('check-in-next').hidden).toBe(true)
   })
+
+  it.each([['first', 'Saved without edits'], ['revised', 'Revised after feedback'], ['unknown', ''], [undefined, '']] as const)(
+    'shows only known save status %s for a visible session', async (sessionSaveKind, label) => {
+      const { element, holdDraft, widget } = mountWidget(initialRecommendation, todayClock(), {
+        savedCheckIn: usualCheckIn, savedDraft: recoveryDraft, draftSavingEnabled: true, sessionSaveKind,
+      })
+      await vi.waitFor(() => expect(element('saved-session-title').textContent).toBe(recoveryDraft.title))
+      expect(element('saved-session-change').textContent).toBe(label)
+      expect(element('saved-session-change').hidden).toBe(!label)
+      holdDraft()
+      widget.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() => expect(element('saved-session-title').textContent).toBe(''))
+      expect(element('saved-session-change').textContent).toBe('')
+    },
+  )
 
   it('rehydrates a saved session and removes it when a new safety hold arrives', async () => {
     const { element, holdDraft, widget } = mountWidget(initialRecommendation, todayClock(), {
