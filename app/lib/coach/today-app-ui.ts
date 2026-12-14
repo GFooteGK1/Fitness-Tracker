@@ -347,6 +347,7 @@ ${nutritionStyles}
           <article id="saved-session-draft" aria-labelledby="saved-session-title" hidden>
             <p id="saved-session-kind" class="entry-state"></p>
             <h3 id="saved-session-title"></h3>
+            <p id="saved-session-change" class="section-note muted" hidden></p>
             <p id="saved-session-objective"></p>
             <p id="saved-session-adjustment" class="section-note"></p>
             <div id="saved-session-phases"></div>
@@ -646,6 +647,8 @@ ${mcpHostBridgeScript}
         const visible = draftStatus === 'saved';
         byId('saved-session-draft').hidden = !visible;
         byId('saved-session-kind').textContent = visible ? kinds[draft.dayType] : '';
+        setNote('saved-session-change', visible && today.sessionSaveKind === 'first' ? 'Saved without edits'
+          : visible && today.sessionSaveKind === 'revised' ? 'Revised after feedback' : null);
         const fields = { title: 'title', objective: 'objective', adjustment: 'checkInAdjustment', scale: 'scaleWhen',
           stop: 'stopWhen', goal: 'goal', review: 'weekReview', rationale: 'rationale' };
         for (const [id, key] of Object.entries(fields)) byId('saved-session-' + id).textContent = visible ? draft[key] : '';
