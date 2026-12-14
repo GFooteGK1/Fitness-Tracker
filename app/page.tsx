@@ -26,10 +26,10 @@ export default function Home() {
       {/* Features Grid */}
       <div className="grid md:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-          <div className="text-2xl mb-3">🏋️</div>
-          <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+          <div className="text-2xl mb-3" aria-hidden="true">🏋️</div>
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
             Smart Workout Tracking
-          </h3>
+          </h2>
           <p className="text-gray-600 dark:text-gray-400 mb-4">
             Log workouts with AI-powered parsing. Support for photo OCR, voice input, and manual entry.
           </p>
@@ -39,10 +39,10 @@ export default function Home() {
         </div>
 
         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-          <div className="text-2xl mb-3">🍽️</div>
-          <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+          <div className="text-2xl mb-3" aria-hidden="true">🍽️</div>
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
             Nutrition Tracking
-          </h3>
+          </h2>
           <p className="text-gray-600 dark:text-gray-400 mb-4">
             Track meals with photo analysis and AI-powered nutrition insights for optimal performance.
           </p>
@@ -52,10 +52,10 @@ export default function Home() {
         </div>
 
         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-          <div className="text-2xl mb-3">📊</div>
-          <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+          <div className="text-2xl mb-3" aria-hidden="true">📊</div>
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
             Performance Analytics
-          </h3>
+          </h2>
           <p className="text-gray-600 dark:text-gray-400 mb-4">
             Comprehensive dashboard with workout stats, nutrition adherence, and progress tracking.
           </p>
@@ -65,10 +65,10 @@ export default function Home() {
         </div>
 
         <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-          <div className="text-2xl mb-3">🔍</div>
-          <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+          <div className="text-2xl mb-3" aria-hidden="true">🔍</div>
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">
             AI Coach
-          </h3>
+          </h2>
           <p className="text-gray-600 dark:text-gray-400 mb-4">
             Ask questions, discuss your program, and get feedback grounded in your training data.
           </p>
@@ -80,9 +80,9 @@ export default function Home() {
 
       {/* Quick Stats */}
       <div className="bg-gray-50 dark:bg-gray-800/50 rounded-xl p-6">
-        <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4">
+        <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4">
           Why Choose SociusFit?
-        </h3>
+        </h2>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
           <div>
             <div className="text-2xl font-bold text-[var(--accent)]">3x</div>
