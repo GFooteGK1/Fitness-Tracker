@@ -5,7 +5,8 @@ import { COACHING_PROGRAMMING_GUIDE } from './coaching-programming-guide'
 const LEGACY_COACHING_REFERENCE_VERSION = 'external-coaching-0.1.0'
 const PREVIOUS_COACHING_REFERENCE_VERSION = 'external-coaching-0.2.0'
 const ASSESSMENT_COACHING_REFERENCE_VERSION = 'external-coaching-0.3.0'
-export const COACHING_REFERENCE_VERSION = 'external-coaching-0.3.1'
+const CARDIO_COACHING_REFERENCE_VERSION = 'external-coaching-0.3.1'
+export const COACHING_REFERENCE_VERSION = 'external-coaching-0.3.2'
 export const COACHING_REFERENCE_MAX_DOMAINS = 4
 export const COACHING_REFERENCE_MAX_RESPONSE_BYTES = 32_768
 export const COACHING_REFERENCE_DOMAINS = ['assessment', 'strength', 'power', 'conditioning', 'recovery', 'isometrics'] as const
@@ -161,9 +162,9 @@ const assessmentPublication = {
   },
 }
 
-const currentPublication = {
+const cardioPublication = {
   ...assessmentPublication,
-  version: COACHING_REFERENCE_VERSION,
+  version: CARDIO_COACHING_REFERENCE_VERSION,
   review: {
     ...assessmentPublication.review,
     interfaceReviewedAt: '2026-12-09',
@@ -171,7 +172,7 @@ const currentPublication = {
   },
   provenance: [
     ...previousPublication.provenance,
-    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: COACHING_REFERENCE_VERSION,
+    { sourcePath: 'app/lib/coach/external-coaching-reference.ts', sourceVersion: CARDIO_COACHING_REFERENCE_VERSION,
       role: 'assessment_and_cardio' },
   ],
   supersession: {
@@ -191,6 +192,26 @@ const currentPublication = {
   },
 }
 
+const currentPublication = {
+  ...cardioPublication,
+  version: COACHING_REFERENCE_VERSION,
+  review: {
+    ...cardioPublication.review,
+    interfaceReviewedAt: '2026-12-12',
+    scope: 'Cardio chart and isometric demos; not an evidence review.',
+  },
+  domains: {
+    ...cardioPublication.domains,
+    isometrics: [
+      'Use only when relevant; mandates no daily cadence, weekly frequency or universal dose. Brief easy holds may prep; put taxing holds after priorities or on easier days.',
+      'Specify position, purpose, sets, time/side, effort, rest and stop rules. Count existing holds. Progress one variable after checking symptoms, form, performance and next-day response.',
+      'Stop for pain or lost position; move or reduce work that interferes. No performance or injury-prevention promises.',
+      'Optional yielding holds (not max intent): split-squat hold, supported single-leg calf hold, Copenhagen plank, single-leg hamstring bridge hold.',
+      'Demo: 2 × 30 seconds; side, rest, frequency and load unstated. Not a default dose. https://www.instagram.com/reel/Ddi-1Q3uNVW/',
+    ],
+  },
+}
+
 type Publication = typeof legacyPublication & { programmingGuide?: typeof currentPublication.programmingGuide }
 type PublishedReference = { publication: Publication; contentHash: string }
 
@@ -201,7 +222,7 @@ export function coachingReferenceHash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex')
 }
 const publications = new Map<string, PublishedReference>()
-for (const publication of [legacyPublication, previousPublication, assessmentPublication, currentPublication]) {
+for (const publication of [legacyPublication, previousPublication, assessmentPublication, cardioPublication, currentPublication]) {
   publications.set(publication.version, { publication, contentHash: coachingReferenceHash(publication) })
 }
 
