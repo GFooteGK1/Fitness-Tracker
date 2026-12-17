@@ -1430,8 +1430,8 @@ ${mcpHostBridgeScript}
           const signed = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
           const labels = [
             calories.averageLoggedCalories === null ? 'No average from usable completed-day logs.'
-              : format.format(calories.averageLoggedCalories) + ' kcal average on logged days.',
-            calories.loggedDays + ' of ' + calories.elapsedDays + ' completed days with usable logs. '
+              : format.format(calories.averageLoggedCalories) + ' kcal average on reviewed days.',
+            calories.loggedDays + ' of ' + calories.elapsedDays + ' completed days with fully reviewed logs. '
               + calories.noRecordDays + ' without saved meals, ' + calories.partialDays + ' partial, ' + calories.unavailableDays + ' unavailable.',
             coverage.composition.status === 'unavailable' ? 'Manual weigh-ins unavailable.'
               : composition.measuredDays + ' of ' + choice + ' dates with manual weigh-ins.'
@@ -1456,12 +1456,15 @@ ${mcpHostBridgeScript}
           const charts = result._meta?.nutritionCharts;
           const hasCharts = charts?.weeks?.length && Array.isArray(charts.measurements);
           byId('trend-graphics').hidden = !hasCharts;
+          results.hidden = false;
           if (hasCharts) renderNutritionCharts(charts, facts, chartTarget);
           else byId('trend-details').open = true;
-          results.hidden = false;
           status.textContent = '';
         } catch {
-          if (!host.closed && request === trendsRequest) status.textContent = 'Trends are unavailable. Choose a period to retry.';
+          if (!host.closed && request === trendsRequest) {
+            results.hidden = true;
+            status.textContent = 'Trends are unavailable. Choose a period to retry.';
+          }
         }
       }
       byId('nutrition-trends').addEventListener('toggle', event => {
