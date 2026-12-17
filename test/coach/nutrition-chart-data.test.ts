@@ -59,3 +59,17 @@ it('keeps a zero log, marks Sunday in progress, and uses only the latest measure
   expect(result.weeks[0]).toMatchObject({ partialWeek: true, intake: 0, intakePartial: true, burn: null })
   expect(result.measurements).toEqual([{ date: date(6), weightKg: 81, bodyFatPercent: null }])
 })
+
+it('shows missing and open intervals as gaps, keeping a real zero and a separate update time', () => {
+  const daily = nutritionChartData({ ...history,
+    whoopEnergy: { status: 'available', cycles: [
+      { ...cycles[0], estimatedKcal: 0, kilojoules: 0 },
+      { ...cycles[1], status: 'missing_energy', estimatedKcal: null, kilojoules: null },
+      { ...cycles[2], status: 'open_at_update', endAt: null },
+    ] },
+  }, date(10)).daily
+  expect(daily.map(d => d.burn)).toEqual([0, null, null, null, null, null, null])
+  expect(daily[1].intervals[0]).toMatchObject({ status: 'missing_energy', updatedAt: cycles[1].providerUpdatedAt })
+  expect(daily[2].intervals[0]).toMatchObject({ status: 'open_at_update', timedIntake: null, burn: null })
+  expect(daily[3].intervals).toHaveLength(0)
+})
