@@ -107,6 +107,10 @@ it('returns 30 and 90 calendar-day evidence through the model-visible read-only 
       expect(result.structuredContent).toMatchObject({
         window: { days, timezone, endDate: '2026-11-04', endAtExclusive: '2026-11-05T06:00:00.000Z' },
         calories: { elapsedDays: days - 1, loggedDays: 2, noRecordDays: days - 3, averageLoggedCalories: 645 },
+        days: expect.arrayContaining([
+          expect.objectContaining({ date: '2026-10-31', estimatedBurnKcal: 8288.297 / 4.184, burnPartial: false }),
+          expect.objectContaining({ date: '2026-11-01', estimatedBurnKcal: null, burnPartial: true }),
+        ]),
         units: { intake: 'kcal', whoopOriginal: 'kJ', weight: 'kg' },
         historicalTargets: { status: 'unverified' },
         composition: { measuredDays: days === 30 ? 1 : 2, weightChangeKg: days === 30 ? null : -2 },
@@ -294,9 +298,41 @@ it('excludes an overlap across the shorter window boundary without exposing the 
           intervals: [expect.objectContaining({ status: 'overlap', timedIntake: null })] })]),
       })
       expect(result.structuredContent).toMatchObject({ cycleMatches: [],
+        days: expect.arrayContaining((days === 30 ? ['2026-10-06'] : ['2026-10-05', '2026-10-06'])
+          .map(date => expect.objectContaining({ date, estimatedBurnKcal: null, burnPartial: true, overlapExcluded: true }))),
         coverage: { whoop: { latestCycleStale: true, latestCycleUpdatedAt: '2026-11-01T13:00:00Z' } },
         whoopEnergy: { observedCycles: days === 30 ? 1 : 2 } })
       if (days === 30) expect(JSON.stringify(result)).not.toContain('2026-10-06T03:00:00Z')
     }
+  } finally { await host.close() }
+})
+
+it('keeps dense 90-day chart and chat totals intact when correction references must be trimmed', async () => {
+  const host = await connect()
+  try {
+    const at = (daysAgo: number) => new Date(Date.parse(readAt) - daysAgo * 86400000).toISOString()
+    const base = host.rows.whoop_cycles[0]
+    host.rows.whoop_cycles = Array.from({ length: 89 }, (_, i) => ({
+      ...base, cycle_id: String(i + 1), provider_interval_start: at(89 - i),
+      provider_interval_end: at(88 - i), provider_updated_at: at(88 - i),
+    }))
+    host.rows.body_composition_measurements = Array.from({ length: 90 }, (_, i) => ({
+      ...host.rows.body_composition_measurements[0], id: '30000000-0000-4000-8000-' + String(i).padStart(12, '0'),
+      measured_on: at(i).slice(0, 10), created_at: at(i),
+    }))
+    host.rows.meals = Array.from({ length: 360 }, (_, i) =>
+      meal('20000000-0000-4000-8000-' + String(i).padStart(12, '0'), at(89 - Math.floor(i / 4)), 500))
+    const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 90, timezone } })
+    expect(result.isError).toBeFalsy()
+    const facts = result.structuredContent as { days: unknown[]; mealSources: unknown[] }
+    expect(facts.days).toHaveLength(90)
+    expect(facts.mealSources.length).toBeLessThan(200)
+    expect(result.structuredContent).toMatchObject({
+      days: expect.arrayContaining([expect.objectContaining({ date: '2026-11-02', calories: 2000,
+        estimatedBurnKcal: 8288.297 / 4.184 })]),
+    })
+    expect(result._meta?.nutritionCharts).toMatchObject({ daily: expect.arrayContaining([
+      expect.objectContaining({ start: '2026-11-02', intake: 2000, burn: 8288.297 / 4.184 }),
+    ]) })
   } finally { await host.close() }
 })

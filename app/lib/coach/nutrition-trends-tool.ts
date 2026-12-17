@@ -55,10 +55,13 @@ export function createNutritionTrendsTool(authorize: AuthorizeContextRequest, po
           const row = nutritionCharts.daily[index]
           return { ...day, calories: row.intake, reviewedCalories: row.reviewed,
             pendingReviewCalories: row.intake === null ? null : row.pending,
-            estimatedCalories: row.intake === null ? null : row.estimated }
+            estimatedCalories: row.intake === null ? null : row.estimated,
+            estimatedBurnKcal: row.burn, burnPartial: row.burnPartial,
+            ...(row.intervals.some(cycle => cycle.status === 'overlap') ? { overlapExcluded: true } : {}) }
         }),
         limitations: [...trends.limitations,
-          'Daily calories include pending review. Estimated calories can overlap either subtotal. The period average uses only fully reviewed completed dates. Cycle matches use timed reviewed meals only.'],
+          'Daily calories include pending review. Estimated calories can overlap either subtotal. The period average uses only fully reviewed completed dates. Cycle matches use timed reviewed meals only.',
+          'Use days[].estimatedBurnKcal for daily burn. It counts whole scored closed WHOOP cycles by local start date, excluding both sides of overlaps. A null is unknown. Do not sum raw cycles or treat cycle dates as midnight-to-midnight burn.'],
         sourceDetails: {
           weighIns: { returned: entries.length, available: trends.entries.length },
           meals: { returned: mealSources.length, available: trends.mealSources.length },
