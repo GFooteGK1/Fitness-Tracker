@@ -53,7 +53,9 @@ export function sourceClient(db: PGlite, owner: string, role: 'authenticated' | 
     const chain = {
       select(columns: string) { fields = columns === '*' ? '*' : columns.split(',').map(quote).join(','); return chain },
       eq(column: string, value: unknown) { values.push(value); predicates.push(`${quote(column)}=$${values.length}`); return chain },
+      in(column: string, value: unknown[]) { values.push(value); predicates.push(`${quote(column)}=ANY($${values.length})`); return chain },
       gte(column: string, value: unknown) { values.push(value); predicates.push(`${quote(column)}>=$${values.length}`); return chain },
+      lt(column: string, value: unknown) { values.push(value); predicates.push(`${quote(column)}<$${values.length}`); return chain },
       lte(column: string, value: unknown) { values.push(value); predicates.push(`${quote(column)}<=$${values.length}`); return chain },
       order(column: string, options: { ascending: boolean }) { ordering.push(`${quote(column)} ${options.ascending ? 'ASC' : 'DESC'}`); return chain },
       limit(limit: number) { if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('Invalid fixture limit'); maximum = limit; return chain },
@@ -69,7 +71,8 @@ export function sourceClient(db: PGlite, owner: string, role: 'authenticated' | 
   } } as unknown as SupabaseClient
 }
 
-export async function supervisedLifecycleFixture(applyLifecycle = true, applyReview = true, seedLegacyBase = false, startDate?: string) {
+export async function supervisedLifecycleFixture(applyLifecycle = true, applyReview = true, seedLegacyBase = false,
+  startDate?: string, acceptedAt?: string) {
   const db = await recommendationFixture()
   for (const file of ['20260921010000_coach_proposal_context_revision.sql', '20260923010000_coaching_write_pause.sql', '20260926010000_coach_setup_memory_bindings.sql',
     '20260928010000_reviewed_session_set_reports.sql', '20260928020000_reviewed_session_completion.sql', '20260928030000_reviewed_proposal_registration.sql',
@@ -95,8 +98,8 @@ export async function supervisedLifecycleFixture(applyLifecycle = true, applyRev
   await db.query(`INSERT INTO training_programs(id,user_id,title,goal_summary,start_date,end_date,status,program_mode)
     VALUES($1,$2,'Mechanical supervised lifecycle','Not athlete approval',$3,$4,'draft','rolling_weekly')`, [program, owner, initialWeek.windowStart, initialWeek.windowEnd])
   await db.query(`INSERT INTO training_plan_versions(id,program_id,user_id,version,status,accepted_at,reference_version,policy_version,plan_mode,window_start,window_end,sequence_number,intent,input_snapshot)
-    VALUES($1,$2,$3,1,'accepted',now(),'fixture','initial-dose-0.2.0','rolling_weekly',$4,$5,1,$6,'{}')`,
-  [base, program, owner, initialWeek.windowStart, initialWeek.windowEnd, JSON.stringify(initialIntent)])
+    VALUES($1,$2,$3,1,'accepted',coalesce($7::timestamptz,now()),'fixture','initial-dose-0.2.0','rolling_weekly',$4,$5,1,$6,'{}')`,
+  [base, program, owner, initialWeek.windowStart, initialWeek.windowEnd, JSON.stringify(initialIntent), acceptedAt ?? null])
   await db.query("UPDATE training_programs SET status='active',active_plan_version_id=$1 WHERE id=$2", [base, program])
   for (const [i, slot] of initialWeek.scheduledSessions.entries()) await db.query(`INSERT INTO prescribed_sessions(id,plan_version_id,program_id,user_id,week_number,session_index,scheduled_date,prescription)
     VALUES($1,$2,$3,$4,1,$5,$6,$7)`, [randomUUID(), base, program, owner, i + 1, slot.scheduledDate, JSON.stringify(slot.prescription)])
