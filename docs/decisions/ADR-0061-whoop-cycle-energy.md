@@ -53,3 +53,39 @@ energy to a cycle estimate. The read supplies no energy balance.
 The current nutrition target does not establish historical applicability.
 An explicit correction uses the canonical meal identity and revision or the
 manual measurement ID through its existing edit flow.
+
+## Weekly Nutrition charts, December 13, 2026
+
+The ChatGPT widget groups logged calories by Monday through Sunday in the
+requested zone. Count each scored, closed WHOOP cycle once by its local
+start date, including the whole estimate when it crosses Sunday night.
+Exclude overlaps between known intervals and omit open cycles. An open
+snapshot marks its own week partial without invalidating later intervals.
+Mark short windows, incomplete logs and
+gaps in cycle coverage. The two series share a weekly scale, not identical
+observation intervals. The existing exact cycle comparison remains separate.
+
+The shaded reference is the current daily calorie target times seven, plus
+or minus five percent. It does not reconstruct past targets or change saved
+tolerance. Chart metadata uses the complete owner-scoped read before the
+correction list is capped. Weight and optional body fat use the latest
+measurement on each local date.
+
+## Plugin daily drill-down, December 17, 2026
+
+Source: SociusFit Nutrition card `405ce59c-f05e-4679-9854-6daea82e114e`, revision 2.
+
+The plugin's daily and weekly charts sum all valid saved calories by
+local date, including meals pending review. Resolve corrections by meal ID
+and latest unambiguous revision before aggregation. Estimates may be reviewed
+or pending. The model receives the same daily totals before the correction
+source list is trimmed. The existing period average still covers only fully
+reviewed completed dates.
+
+Show cycle estimates by local start date. A bounded cycle crossing into
+the window is relevant only for detecting overlaps. Exclude its own data
+from the result. Report freshness using the most recently started cycle,
+with the existing 24-hour threshold for a window ending today. A correction
+to an older record does not refresh that cycle. Only the cycle detail pairs
+reviewed intake with burn for the same interval. Preserve timing uncertainty,
+partial coverage and missing values. Do not calculate a net balance.

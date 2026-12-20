@@ -10,7 +10,7 @@ import {
 } from './daily-check-in'
 import { projectTodayRecovery, type createOwnedTodayRecoveryReader, type createOwnedWorkoutRecoveryReader } from './recovery-today-app'
 import { projectSessionDraftRequirement } from './session-draft-evidence'
-import { readStoredSessionDraft, sessionDraftSafetyBinding } from './session-draft-tools'
+import { readStoredSessionDraft, sessionDraftSafetyBinding, sessionSaveKind } from './session-draft-tools'
 import { stableStringify } from './rolling-weekly-contracts'
 import { sociusTodayHtml } from './today-app-ui'
 import { trainingRecordsOrigin } from './training-progress-app-ui'
@@ -157,7 +157,7 @@ async function projectSessionDraft(context: CoachingContext, workout: WorkoutTod
   const acceptedPlanId = contextObject(acceptedPlan) && typeof acceptedPlan.id === 'string' ? acceptedPlan.id : null
   const safetyBinding = sessionDraftSafetyBinding(projectSessionDraftRequirement(restrictions), acceptedPlanId)
   const projected = readStoredSessionDraft(stored.draft, localDate, safetyBinding)
-  return projected.status === 'saved' ? { sessionDraftStatus: projected.status, sessionDraft: projected.draft } as const
+  return projected.status === 'saved' ? { sessionDraftStatus: projected.status, sessionDraft: projected.draft, sessionSaveKind: sessionSaveKind(stored.draft) } as const
     : { sessionDraftStatus: projected.status } as const
 }
 

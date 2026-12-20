@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { CoachingOAuthConfig } from '../../app/lib/auth/coaching-oauth'
 import { handleCoachingMcp, type CoachingMcpDependencies } from '../../app/lib/coach/coaching-mcp-http'
+import { COACHING_CONTEXT_MAX_CHARACTERS } from '../../app/lib/coach/coaching-context'
 import { recommendationScope } from '../../app/lib/recommendations/context'
 import { coachingDecisionRows } from '../fixtures/coaching-decision-record'
 import { contextClient, contextRows, type ContextRows } from '../fixtures/coaching-context'
@@ -321,6 +322,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
             sessionDraft: saved._meta?.sessionDraft, assessment: { revision: checkInRevision },
           })
           expect(result._meta?.today).not.toHaveProperty('workoutRecommendation.reviewBeforeTraining', true)
+          expect(result._meta?.today).toHaveProperty('sessionSaveKind', 'first')
           expect(JSON.stringify(result.content)).not.toContain(draft.title)
           expect(result.structuredContent).toBeUndefined()
         }
@@ -331,6 +333,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
           workoutRecommendation: { reviewBeforeTraining: true },
         })
         expect(held._meta?.today).not.toHaveProperty('sessionDraft')
+        expect(held._meta?.today).not.toHaveProperty('sessionSaveKind')
         rows.coach_weekly_reviews = []
         const restrictions = rows.coach_memories.find(row => row.memory_key === 'training_constraints')!
         restrictions.version = 2
@@ -338,6 +341,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
         const stale = await reopened.callTool(readToday(true))
         expect(stale._meta?.today).toMatchObject({ date: localDate, sessionDraftStatus: 'missing' })
         expect(stale._meta?.today).not.toHaveProperty('sessionDraft')
+        expect(stale._meta?.today).not.toHaveProperty('sessionSaveKind')
 
         vi.setSystemTime('2026-10-19T06:00:01Z')
         const tomorrow = await reopened.callTool(readToday(true))
@@ -393,6 +397,11 @@ describe('Today session draft over authenticated stateless MCP', () => {
         const visible = await reopened.callTool(readToday())
         expect(visible._meta?.today).toMatchObject({ sessionDraftStatus: 'saved', sessionDraft: { title: revised.title } })
         expect(JSON.stringify(visible)).not.toContain(feedback)
+        for (const view of [visible, await reopened.callTool(readToday(true))]) {
+          expect(view._meta?.today).toHaveProperty('sessionSaveKind', 'revised')
+          expect(JSON.stringify(view)).not.toContain(feedback)
+          expect(JSON.stringify(view.content)).not.toContain('sessionSaveKind')
+        }
         const latest = await prepareReady(reopened)
         expect(latest).toMatchObject({ savedSession: { title: revised.title } })
         expect(JSON.stringify(latest)).not.toContain(feedback)
@@ -410,6 +419,37 @@ describe('Today session draft over authenticated stateless MCP', () => {
         expect(updateDraft).toHaveBeenCalledTimes(2)
         expect(row.session_draft).toMatchObject({ draft: { title: revised.title }, editFeedback: [{ text: feedback }] })
       } finally { await reopened.close() }
+    } finally { await client.close() }
+  })
+
+  it('does not attribute earlier feedback to a new draft after restrictions change', async () => {
+    vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
+    const rows = seedRows()
+    const row = rows.coach_daily_checkins[0]
+    row.check_in_revision = checkInRevision
+    const { client } = await connect({ rows, storeDrafts: true })
+    try {
+      const first = await prepareReady(client)
+      const original = validDraft(first.evidence.goals[0].id)
+      expect((await client.callTool(save(first.contextId, original))).structuredContent).toMatchObject({ savedToToday: true })
+      const next = await prepareReady(client)
+      const feedback = 'Keep the session short.'
+      const revised = { ...original, title: 'Short easy run', planUse: 'adjust' }
+      expect((await client.callTool(save(next.contextId, revised, feedback))).structuredContent).toMatchObject({ editFeedbackLogged: true })
+      const previous = row.session_draft as { revision: string }
+      const restrictions = rows.coach_memories.find(r => r.memory_key === 'training_constraints')!
+      restrictions.version = 2
+      restrictions.content = { constraints: 'No overhead lifting', constraintKinds: ['no_overhead'] }
+      const fresh = await prepareReady(client)
+      expect((await client.callTool(save(fresh.contextId, original))).structuredContent).toMatchObject({ savedToToday: true })
+      expect(row.session_draft).toMatchObject({ editFeedback: [{ draftRevision: previous.revision }] })
+      expect((row.session_draft as { revision: string }).revision).not.toBe(previous.revision)
+      for (const draftOnly of [false, true]) {
+        const result = await client.callTool(readToday(draftOnly))
+        expect(result._meta?.today).toMatchObject({ sessionDraftStatus: 'saved', sessionDraft: { title: original.title } })
+        expect((result._meta?.today as Record<string, unknown>).sessionSaveKind).toBeUndefined()
+        expect(JSON.stringify(result)).not.toContain(feedback)
+      }
     } finally { await client.close() }
   })
 
@@ -886,7 +926,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
     } finally { await client.close() }
   })
 
-  it('previews rest and recovery without writing and saves confirmed full rest for the current day', async () => {
+  it.each([{ oversized: false }, { oversized: true }])('previews and saves scheduled rest (oversized context: $oversized)', async ({ oversized }) => {
     vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
     const rows = seedRows()
     rows.coach_daily_checkins[0].check_in_revision = checkInRevision
@@ -905,6 +945,17 @@ describe('Today session draft over authenticated stateless MCP', () => {
     }))
     const { client, openClient, updateDraft, writes } = await connect({ rows, storeDrafts: true })
     try {
+      if (oversized) {
+        const readContext = () => client.callTool({ name: 'get_coaching_context', arguments: { tzOffset, days: 28 } })
+        const baseline = await readContext()
+        expect(baseline.isError).not.toBe(true)
+        expect(baseline.structuredContent).toHaveProperty('context')
+        const { context } = baseline.structuredContent as { context: unknown }
+        const baselineSize = JSON.stringify(context).length
+        rows.user_profiles[0].fitness_goals = 'x'.repeat(COACHING_CONTEXT_MAX_CHARACTERS - baselineSize + 100)
+        const rejected = await readContext()
+        expect(rejected).toMatchObject({ isError: true, content: [{ text: 'Coaching context exceeds the bounded response budget' }] })
+      }
       const prepared = await prepareReady(client, { tzOffset, expectedLocalDate: localDate, expectedCheckInRevision: checkInRevision, previewOnly: true })
       expect(prepared.evidence).toMatchObject({
         daySchedule: 'scheduled_rest', hasPlannedSession: false,

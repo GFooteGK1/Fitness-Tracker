@@ -51,18 +51,22 @@ export function trendsWindow(input: TrendsRequest, readAt: string) {
 }
 
 /** Shared projection for the authenticated web route and the owner-only chat tool. */
-export async function readNutritionTrends(db: SupabaseClient, owner: string, window: ReturnType<typeof trendsWindow>, readAt: string) {
+export async function readNutritionTrends(db: SupabaseClient, owner: string, window: ReturnType<typeof trendsWindow>, readAt: string,
+  mode: 'standard' | 'plugin-trends' = 'standard') {
   const [measurements, meals, whoopEnergy] = await Promise.all([
     readEntries(db, owner, window.startDate, window.endDate).catch(() => null),
-    readNutritionCycleMeals(db, owner, window, readAt),
-    readWhoopCycleEnergy(db, owner, { ...window, asOf: readAt }),
+    readNutritionCycleMeals(db, owner, window, readAt, mode),
+    readWhoopCycleEnergy(db, owner, { ...window, asOf: readAt, checkLeadingOverlap: mode === 'plugin-trends' }),
   ])
   const entries = measurements ?? []
   const target = { status: 'unavailable' } as const
   const days = buildNutritionDays(window.dates, meals.rows, meals.complete)
   const calories = summarizeCalories(days, target, window.today)
   const composition = summarizeComposition(entries)
-  const cycleMatches = pairNutritionCycles(whoopEnergy, meals, window.timezone)
+  // An old snapshot with no end cannot establish an overlap with later completed cycles.
+  const matchable = mode === 'plugin-trends'
+    ? { ...whoopEnergy, cycles: whoopEnergy.cycles.filter(cycle => cycle.endAt !== null) } : whoopEnergy
+  const cycleMatches = pairNutritionCycles(matchable, meals, window.timezone)
   return {
     schemaVersion: 1,
     window: { startDate: window.startDate, endDate: window.endDate, timezone: window.timezone,
@@ -85,8 +89,9 @@ export async function readNutritionTrends(db: SupabaseClient, owner: string, win
         deviceCoverage: 'unknown' },
     },
     // Source IDs refer to current corrected records. Fetch the record before editing.
-    mealSources: meals.rows.map(({ entityId, revision, date, eatenAt, storedAt, savedAt, calories, needsReview }) =>
-      ({ entityId, revision, date, eatenAt, storedAt, savedAt, calories, needsReview })),
+    mealSources: meals.rows.map(({ entityId, revision, date, eatenAt, storedAt, savedAt, calories, needsReview, estimated }) =>
+      ({ entityId, revision, date, eatenAt, storedAt, savedAt, calories, needsReview,
+        ...(mode === 'plugin-trends' && estimated ? { estimated } : {}) })),
     historicalTargets: { status: 'unverified' },
     limitations: [
       'Calendar food totals use saved dates in the requested time zone. A stored timestamp may stand for a reported date or logging time. The original reporting time zone may be unavailable.',

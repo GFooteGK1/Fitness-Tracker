@@ -89,6 +89,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
   supportsRecordsLink?: boolean
   draftSavingEnabled?: boolean
   savedDraft?: typeof recoveryDraft
+  sessionSaveKind?: string
   draftResponse?: 'reject' | 'error_result' | 'uncertain'
   hostContext?: Record<string, unknown>
   sessionEffort?: ReturnType<typeof projectTodayRecovery>['sessionEffort']
@@ -156,6 +157,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
       const session = options.draftSavingEnabled ? {
         sessionDraftStatus: draftHeld ? 'held' : checkIn && draft ? 'saved' : 'missing',
         sessionDraft: !draftHeld && checkIn ? draft : undefined,
+        sessionSaveKind: options.sessionSaveKind,
       } : {}
       const legacy = todayDate === date && options.savedRelativeCheckIn
         ? { status: 'saved', checkIn: options.savedRelativeCheckIn } : { status: 'missing' }
@@ -442,6 +444,21 @@ describe('SociusFit dashboard', () => {
     expect(element('saved-session-phases').textContent).toContain('Bike20 minutesEffort Easy · Rest None')
     expect(element('check-in-next').hidden).toBe(true)
   })
+
+  it.each([['first', 'Saved without edits'], ['revised', 'Revised after feedback'], ['unknown', ''], [undefined, '']] as const)(
+    'shows only known save status %s for a visible session', async (sessionSaveKind, label) => {
+      const { element, holdDraft, widget } = mountWidget(initialRecommendation, todayClock(), {
+        savedCheckIn: usualCheckIn, savedDraft: recoveryDraft, draftSavingEnabled: true, sessionSaveKind,
+      })
+      await vi.waitFor(() => expect(element('saved-session-title').textContent).toBe(recoveryDraft.title))
+      expect(element('saved-session-change').textContent).toBe(label)
+      expect(element('saved-session-change').hidden).toBe(!label)
+      holdDraft()
+      widget.dispatchEvent(new Event('visibilitychange'))
+      await vi.waitFor(() => expect(element('saved-session-title').textContent).toBe(''))
+      expect(element('saved-session-change').textContent).toBe('')
+    },
+  )
 
   it('rehydrates a saved session and removes it when a new safety hold arrives', async () => {
     const { element, holdDraft, widget } = mountWidget(initialRecommendation, todayClock(), {
@@ -1124,7 +1141,7 @@ describe('SociusFit dashboard', () => {
     setMealCount(1)
     element('nutrition-refresh').click()
     await vi.waitFor(() => expect(element('nutrition-meal-count').textContent).toBe('1 saved meal'))
-    expect(element('nutrition-progress').textContent).toContain('30 g logged')
+    expect(element('nutrition-progress').textContent).toContain('30 g')
     expect(requests.filter(request => request.method === 'ui/message')).toHaveLength(0)
   })
 
@@ -1143,14 +1160,16 @@ describe('SociusFit dashboard', () => {
     await vi.waitFor(() => expect(element('nutrition-refresh').hidden).toBe(false))
     expect(nutritionCalls()).toHaveLength(1)
     expect(nutritionCalls()[0].params?.arguments).toEqual({ timezone: expect.any(String) })
-    expect(element('nutrition-progress').textContent).toContain('30 g logged')
+    expect(element('nutrition-progress').textContent).toContain('30 g / 120 g')
 
     const week = element('nutrition-week') as HTMLDetailsElement
     const summary = week.querySelector<HTMLElement>('summary')!
     expect(week.hidden).toBe(false)
     expect(summary.textContent?.trim()).toMatch(/week to date/i)
-    expect(week.open).toBe(false)
-    summary.click()
+    expect(element('nutrition-week-panel').hidden).toBe(true)
+    widget.querySelector<HTMLButtonElement>('[data-nutrition-view="week"]')!.click()
+    expect(element('nutrition-week-panel').hidden).toBe(false)
+    expect(element('nutrition-today-panel').hidden).toBe(true)
     expect(week.open).toBe(true)
     expect(element('nutrition-week-range').textContent).toMatch(/16.*20/)
     expect(element('nutrition-week-coverage').textContent).toContain('4 of 5 days with saved meals.')
@@ -1164,7 +1183,7 @@ describe('SociusFit dashboard', () => {
     await vi.waitFor(() => expect(element('nutrition-week-progress').textContent).toContain('80%'))
     expect(week.open).toBe(true)
     expect(element('nutrition-meal-count').textContent).toBe('2 saved meals')
-    expect(element('nutrition-progress').textContent).toContain('60 g logged')
+    expect(element('nutrition-progress').textContent).toContain('60 g / 120 g')
     expect(nutritionCalls()).toHaveLength(2)
 
     setTodayDate('2026-11-23')
@@ -1179,10 +1198,11 @@ describe('SociusFit dashboard', () => {
     expect(proteinProgress()!.value).toBe(0)
     expect(element('nutrition-week-progress').textContent).toContain('0%')
     expect(element('nutrition-meal-count').textContent).toBe('0 saved meals')
-    expect(element('nutrition-progress').textContent).toContain('0 g logged')
+    expect(element('nutrition-progress').textContent).toContain('0 g / 120 g')
     expect(nutritionCalls()).toHaveLength(3)
-    summary.click()
-    expect(week.open).toBe(false)
+    widget.querySelector<HTMLButtonElement>('[data-nutrition-view="today"]')!.click()
+    expect(element('nutrition-week-panel').hidden).toBe(true)
+    expect(element('nutrition-today-panel').hidden).toBe(false)
     expect(requests.filter(request => request.method === 'ui/message')).toHaveLength(0)
   })
 
@@ -1206,7 +1226,7 @@ describe('SociusFit dashboard', () => {
     expect(widget.querySelectorAll('#nutrition-week-progress progress')).toHaveLength(0)
     expect(element('nutrition-week-progress').textContent).not.toContain('75%')
     expect(element('nutrition-card').hidden).toBe(false)
-    expect(element('nutrition-progress').textContent).toContain('30 g logged')
+    expect(element('nutrition-progress').textContent).toContain('30 g / 120 g')
 
     setNutritionWeek({ ...nutritionWeek, mealStatus: 'unavailable', loggedDays: null, totals: null })
     element('nutrition-refresh').click()
@@ -1215,7 +1235,7 @@ describe('SociusFit dashboard', () => {
     expect(widget.querySelectorAll('#nutrition-week-progress progress')).toHaveLength(0)
     expect(element('nutrition-week-progress').textContent).not.toContain('75%')
     expect(element('nutrition-card').hidden).toBe(false)
-    expect(element('nutrition-progress').textContent).toContain('30 g logged')
+    expect(element('nutrition-progress').textContent).toContain('30 g / 120 g')
 
     setNutritionWeek({ ...nutritionWeek, days: 0 })
     element('nutrition-refresh').click()
@@ -1223,14 +1243,14 @@ describe('SociusFit dashboard', () => {
     expect(element('nutrition-week').hidden).toBe(false)
     expect(element('nutrition-week-progress').children).toHaveLength(0)
     expect(element('nutrition-card').hidden).toBe(false)
-    expect(element('nutrition-progress').textContent).toContain('30 g logged')
+    expect(element('nutrition-progress').textContent).toContain('30 g / 120 g')
 
     setNutritionWeek()
     element('nutrition-refresh').click()
     await vi.waitFor(() => expect(element('nutrition-week').hidden).toBe(true))
     expect(element('nutrition-card').hidden).toBe(false)
-    expect(element('nutrition-progress').textContent).toContain('30 g logged')
-    expect(element('nutrition-progress').textContent).toContain('120 g target')
+    expect(element('nutrition-progress').textContent).toContain('30 g / 120 g')
+    expect(element('nutrition-progress').textContent).toContain('90 g left')
     expect(element('nutrition-meal-count').textContent).toBe('1 saved meal')
   })
 })

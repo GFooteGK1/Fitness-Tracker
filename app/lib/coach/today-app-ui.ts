@@ -1,5 +1,6 @@
 import { activityRendererScript, activityStyles, mcpHostBridgeScript, trainingHistoryCardMarkup } from './activity-app-ui'
 import { nutritionCardMarkup, nutritionRendererScript, nutritionStyles } from './nutrition-app-ui'
+import { chartScript } from './nutrition-chart-ui'
 import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 import { trainingProgressMarkup, trainingProgressScript, trainingProgressStyles } from './training-progress-app-ui'
 
@@ -346,6 +347,7 @@ ${nutritionStyles}
           <article id="saved-session-draft" aria-labelledby="saved-session-title" hidden>
             <p id="saved-session-kind" class="entry-state"></p>
             <h3 id="saved-session-title"></h3>
+            <p id="saved-session-change" class="section-note muted" hidden></p>
             <p id="saved-session-objective"></p>
             <p id="saved-session-adjustment" class="section-note"></p>
             <div id="saved-session-phases"></div>
@@ -433,6 +435,8 @@ ${trainingProgressMarkup}
 ${trainingHistoryCardMarkup}
     </section>
     <section id="nutrition-content" aria-labelledby="view-title" hidden>
+      <button id="nutrition-log-meal" type="button">Log meal</button>
+      <p id="nutrition-log-feedback" class="muted" role="status"></p>
       <p id="nutrition-load" class="muted" role="status"></p>
       <button id="nutrition-retry" type="button" hidden>Try again</button>
 ${nutritionCardMarkup}
@@ -445,6 +449,7 @@ ${nutritionCardMarkup}
       const byId = id => document.getElementById(id);
 ${activityRendererScript}
 ${nutritionRendererScript}
+${chartScript}
 ${trainingProgressScript}
 ${mcpHostBridgeScript}
       const dashboardScroll = byId('dashboard-scroll');
@@ -642,6 +647,8 @@ ${mcpHostBridgeScript}
         const visible = draftStatus === 'saved';
         byId('saved-session-draft').hidden = !visible;
         byId('saved-session-kind').textContent = visible ? kinds[draft.dayType] : '';
+        setNote('saved-session-change', visible && today.sessionSaveKind === 'first' ? 'Saved without edits'
+          : visible && today.sessionSaveKind === 'revised' ? 'Revised after feedback' : null);
         const fields = { title: 'title', objective: 'objective', adjustment: 'checkInAdjustment', scale: 'scaleWhen',
           stop: 'stopWhen', goal: 'goal', review: 'weekReview', rationale: 'rationale' };
         for (const [id, key] of Object.entries(fields)) byId('saved-session-' + id).textContent = visible ? draft[key] : '';
@@ -1373,7 +1380,12 @@ ${mcpHostBridgeScript}
           }
           if (result?.isError || !result?._meta?.nutrition) throw new Error('Nutrition result missing');
           renderNutrition(result._meta.nutrition);
-          if (userRequested && byId('nutrition-trends').open) void loadNutritionTrends();
+          const current = result._meta.nutrition;
+          const target = current.targetStatus === 'available' ? current.targets.calories : null;
+          const changed = target !== chartTarget || current.date !== chartDate;
+          chartTarget = target;
+          chartDate = current.date;
+          if ((userRequested || changed) && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
           refreshButton.hidden = false;
           status.textContent = userRequested ? 'Nutrition totals refreshed.' : '';
         } catch {
@@ -1391,6 +1403,8 @@ ${mcpHostBridgeScript}
 
       let trendsRequest = 0;
       let trendsDays = 30;
+      let chartTarget = null;
+      let chartDate = null;
       async function loadNutritionTrends() {
         const request = ++trendsRequest;
         const status = byId('nutrition-trends-status');
@@ -1416,8 +1430,8 @@ ${mcpHostBridgeScript}
           const signed = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
           const labels = [
             calories.averageLoggedCalories === null ? 'No average from usable completed-day logs.'
-              : format.format(calories.averageLoggedCalories) + ' kcal average on logged days.',
-            calories.loggedDays + ' of ' + calories.elapsedDays + ' completed days with usable logs. '
+              : format.format(calories.averageLoggedCalories) + ' kcal average on reviewed days.',
+            calories.loggedDays + ' of ' + calories.elapsedDays + ' completed days with fully reviewed logs. '
               + calories.noRecordDays + ' without saved meals, ' + calories.partialDays + ' partial, ' + calories.unavailableDays + ' unavailable.',
             coverage.composition.status === 'unavailable' ? 'Manual weigh-ins unavailable.'
               : composition.measuredDays + ' of ' + choice + ' dates with manual weigh-ins.'
@@ -1439,14 +1453,56 @@ ${mcpHostBridgeScript}
             item.textContent = label;
             return item;
           }));
+          const charts = result._meta?.nutritionCharts;
+          const hasCharts = charts?.weeks?.length && Array.isArray(charts.measurements);
+          byId('trend-graphics').hidden = !hasCharts;
           results.hidden = false;
+          if (hasCharts) renderNutritionCharts(charts, facts, chartTarget);
+          else byId('trend-details').open = true;
           status.textContent = '';
         } catch {
-          if (!host.closed && request === trendsRequest) status.textContent = 'Trends are unavailable. Choose a period to retry.';
+          if (!host.closed && request === trendsRequest) {
+            results.hidden = true;
+            status.textContent = 'Trends are unavailable. Choose a period to retry.';
+          }
         }
       }
       byId('nutrition-trends').addEventListener('toggle', event => {
-        if (event.currentTarget.open && activeView === 'nutrition') void loadNutritionTrends();
+        if (event.currentTarget.open && activeView === 'nutrition' && !byId('nutrition-trends-panel').hidden) void loadNutritionTrends();
+      });
+      const nutritionButtons = Array.from(document.querySelectorAll('#nutrition-nav button'));
+      for (const button of nutritionButtons) {
+        button.addEventListener('click', () => {
+          if (button.getAttribute('aria-pressed') === 'true') return;
+          for (const option of nutritionButtons) {
+            option.setAttribute('aria-pressed', String(option === button));
+            byId(option.getAttribute('aria-controls')).hidden = option !== button;
+          }
+          if (button.dataset.nutritionView === 'trends' && byId('nutrition-trends').open) void loadNutritionTrends();
+        });
+      }
+      byId('nutrition-log-meal').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        const feedback = byId('nutrition-log-feedback');
+        const instructions = 'In SociusFit chat, send a photo or description of the meal you want to log.';
+        if (!hostSupportsDraft) {
+          feedback.textContent = instructions;
+          return;
+        }
+        button.disabled = true;
+        feedback.textContent = 'Opening meal logging in chat…';
+        try {
+          const result = await host.request('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: 'Help me log a meal. Ask me to share a photo or description of what I ate. This request contains no meal details.' }],
+          });
+          if (result?.isError) throw new Error('Meal logging could not open');
+          if (!host.closed) feedback.textContent = 'Meal logging requested. ' + instructions;
+        } catch {
+          if (!host.closed) feedback.textContent = instructions;
+        } finally {
+          if (!host.closed) button.disabled = false;
+        }
       });
       for (const days of [30, 90]) {
         byId('nutrition-trends-' + days).addEventListener('click', () => {

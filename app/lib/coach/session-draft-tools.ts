@@ -196,6 +196,13 @@ function readStoredDraftMetadata(value: unknown): { revision: string | null; edi
   return { revision: value.revision, editFeedback: value.editFeedback }
 }
 
+export function sessionSaveKind(value: unknown): 'first' | 'revised' | undefined {
+  const metadata = readStoredDraftMetadata(value)
+  if (!metadata?.revision) return undefined
+  if (metadata.editFeedback.length === 0) return 'first'
+  return metadata.editFeedback.at(-1)?.draftRevision === metadata.revision ? 'revised' : undefined
+}
+
 export function readStoredSessionDraft(value: unknown, date: string, safetyBinding: string) {
   if (!readStoredDraftMetadata(value) || !contextObject(value) || value.date !== date) return { status: 'unavailable' } as const
   if (value.safetyBinding !== safetyBinding) return { status: 'missing' } as const

@@ -49,6 +49,12 @@ async function connect(options: { foreign?: boolean; identity?: string; mealsUna
     expect(url.searchParams.get('user_id')).toBe('eq.' + owner)
     if (options.mealsUnavailable && table === 'meals') return Response.json({}, { status: 503 })
     const data = rows[table].filter(row => [...url.searchParams].every(([key, value]) => {
+      if (key === 'or') {
+        const match = /^\(provider_interval_start\.gte\.([^,]+),provider_interval_end\.gt\.([^)]+)\)$/.exec(value)
+        if (!match || match[1] !== match[2]) throw new Error('Unexpected interval filter')
+        return Date.parse(String(row.provider_interval_start)) >= Date.parse(match[1]) ||
+          Date.parse(String(row.provider_interval_end)) > Date.parse(match[1])
+      }
       if (!Object.hasOwn(row, key) || key === 'user_id') return true
       const [op, ...bound] = value.split('.')
       const right = bound.join('.')
@@ -57,8 +63,10 @@ async function connect(options: { foreign?: boolean; identity?: string; mealsUna
       const compare = key === 'measured_on' ? left.localeCompare(right) : Math.sign(Date.parse(left) - Date.parse(right))
       return op === 'gte' ? compare >= 0 : op === 'lt' ? compare < 0 : op === 'lte' ? compare <= 0 : true
     }))
-    return Response.json(data.map(row => ({ ...row, user_id: options.foreign ? other : row.user_id })), {
-      headers: { 'Content-Range': data.length ? '0-' + (data.length - 1) + '/' + data.length : '*/0' },
+    const offset = Number(url.searchParams.get('offset') ?? 0)
+    const page = data.slice(offset, offset + Number(url.searchParams.get('limit') ?? data.length))
+    return Response.json(page.map(row => ({ ...row, user_id: options.foreign ? other : row.user_id })), {
+      headers: { 'Content-Range': page.length ? offset + '-' + (offset + page.length - 1) + '/' + data.length : '*/0' },
     })
   })
   const rest = new PostgrestClient('https://fixture.invalid', { fetch })
@@ -87,9 +95,22 @@ it('returns 30 and 90 calendar-day evidence through the model-visible read-only 
     for (const days of [30, 90]) {
       const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days, timezone } })
       expect(result.isError).toBeFalsy()
+      expect(result._meta?.nutritionCharts).toMatchObject({
+        weeks: expect.arrayContaining([
+          expect.objectContaining({ start: '2026-10-26', end: '2026-11-01', intake: 1290,
+            loggedDays: 2, intakePartial: true, cycles: 1, burn: 8288.297 / 4.184, burnPartial: true }),
+          expect.objectContaining({ start: '2026-11-02', partialWeek: true, intake: null, burn: null }),
+        ]),
+        measurements: expect.arrayContaining([{ date: '2026-11-02', weightKg: 82, bodyFatPercent: 20.5 }]),
+      })
+      expect(result.structuredContent).not.toHaveProperty('nutritionCharts')
       expect(result.structuredContent).toMatchObject({
         window: { days, timezone, endDate: '2026-11-04', endAtExclusive: '2026-11-05T06:00:00.000Z' },
         calories: { elapsedDays: days - 1, loggedDays: 2, noRecordDays: days - 3, averageLoggedCalories: 645 },
+        days: expect.arrayContaining([
+          expect.objectContaining({ date: '2026-10-31', estimatedBurnKcal: 8288.297 / 4.184, burnPartial: false }),
+          expect.objectContaining({ date: '2026-11-01', estimatedBurnKcal: null, burnPartial: true }),
+        ]),
         units: { intake: 'kcal', whoopOriginal: 'kJ', weight: 'kg' },
         historicalTargets: { status: 'unverified' },
         composition: { measuredDays: days === 30 ? 1 : 2, weightChangeKg: days === 30 ? null : -2 },
@@ -147,4 +168,171 @@ it('isolates unavailable and foreign source rows, and rejects subject mismatch b
       }
     } finally { await host.close() }
   }
+})
+
+it('counts distinct saved meals once, separates review from estimates, and rejects ambiguous corrections', async () => {
+  const host = await connect()
+  try {
+    const at = '2026-11-02T18:00:00Z'
+    const pending = { ...meal('estimate', at, 400), needs_review: true,
+      capture_provenance: { fields: { macros: { origin: 'model_estimated' } } } }
+    host.rows.meals = [
+      meal('corrected', at, 800), { ...meal('corrected', at, 900), capture_revision: 1 },
+      meal('second', at, 800), pending, { ...pending },
+      meal('invalid', at, -4), meal('conflict', at, 500), meal('conflict', at, 700),
+    ]
+    for (const days of [30, 90]) {
+      const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days, timezone } })
+      const totals = { intake: 2000, reviewed: 1600, pending: 400, estimated: 400, intakePartial: true }
+      expect(result._meta?.nutritionCharts).toMatchObject({
+        daily: expect.arrayContaining([expect.objectContaining({ start: '2026-11-02', mealCount: 3, ...totals })]),
+        weeks: expect.arrayContaining([expect.objectContaining({ start: '2026-11-02', ...totals })]),
+      })
+      expect(result.structuredContent).toMatchObject({ coverage: { meals: { retrievalComplete: false } },
+        days: expect.arrayContaining([expect.objectContaining({ date: '2026-11-02', calories: 2000,
+          reviewedCalories: 1600, pendingReviewCalories: 400, estimatedCalories: 400 })]) })
+    }
+  } finally { await host.close() }
+})
+
+it('keeps pending-only dates visible without counting them toward the reviewed average', async () => {
+  const host = await connect()
+  try {
+    host.rows.meals = [
+      meal('reviewed', '2026-11-01T18:00:00Z', 1400),
+      { ...meal('pending', '2026-11-02T18:00:00Z', 650), needs_review: true },
+      { ...meal('missing', '2026-11-03T18:00:00Z', 0), total_calories: null, needs_review: true },
+    ]
+    const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 30, timezone } })
+    expect(result.structuredContent).toMatchObject({
+      calories: { averageLoggedCalories: 1400, loggedDays: 1, partialDays: 2 },
+      days: expect.arrayContaining([
+        expect.objectContaining({ date: '2026-11-02', calories: 650, reviewedCalories: 0, pendingReviewCalories: 650 }),
+        expect.objectContaining({ date: '2026-11-03', calories: null, reviewedCalories: null }),
+      ]),
+    })
+    expect(result._meta?.nutritionCharts).toMatchObject({ daily: expect.arrayContaining([
+      expect.objectContaining({ start: '2026-11-02', intake: 650, intakePartial: true, pendingCount: 1 }),
+      expect.objectContaining({ start: '2026-11-03', intake: null, intakePartial: true }),
+    ]) })
+  } finally { await host.close() }
+})
+
+it('retains all valid intake before capping correction sources and distinguishes zero from gaps', async () => {
+  const host = await connect()
+  try {
+    host.rows.meals = [
+      meal('zero', '2026-11-01T17:00:00Z', 0),
+      ...Array.from({ length: 1002 }, (_, i) => meal('meal-' + i, '2026-11-02T18:00:00Z', 10)),
+    ]
+    const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 90, timezone } })
+    expect(result._meta?.nutritionCharts).toMatchObject({ daily: expect.arrayContaining([
+      expect.objectContaining({ start: '2026-11-01', intake: 0, reviewed: 0 }),
+      expect.objectContaining({ start: '2026-11-02', intake: 10020, mealCount: 1002 }),
+      expect.objectContaining({ start: '2026-11-03', intake: null, burn: null }),
+    ]) })
+    expect(result.structuredContent).toMatchObject({ sourceDetails: { meals: { available: 1003, returned: 200 } },
+      days: expect.arrayContaining([expect.objectContaining({ date: '2026-11-01', calories: 0 })]) })
+  } finally { await host.close() }
+})
+
+it.each([
+  ['2026-11-04', '2026-11-01', '2026-11-01T05:00:00Z', '2026-11-02T06:00:00Z'],
+  ['2026-03-11', '2026-03-08', '2026-03-08T06:00:00Z', '2026-03-09T05:00:00Z'],
+])('keeps local midnight and the exact half-open DST interval distinct for %s', async (endDate, day, startAt, endAt) => {
+  const host = await connect()
+  try {
+    const before = (at: string) => new Date(Date.parse(at) - 1000).toISOString()
+    const after = (at: string) => new Date(Date.parse(at) + 1000).toISOString()
+    const old = host.rows.whoop_cycles[0]
+    host.rows.whoop_cycles = [
+      { ...old, cycle_id: '54', provider_interval_start: before(startAt), provider_interval_end: null, provider_updated_at: before(startAt) },
+      { ...old, provider_interval_start: startAt, provider_interval_end: endAt, provider_updated_at: after(endAt) },
+    ]
+    host.rows.meals = [meal('early', before(startAt), 10), meal('start', startAt, 200),
+      meal('last', before(endAt), 500), meal('next', endAt, 900)]
+    for (const days of [30, 90]) {
+      const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days, timezone, endDate } })
+      expect(result._meta?.nutritionCharts).toMatchObject({
+        latestUpdate: after(endAt), daily: expect.arrayContaining([expect.objectContaining({
+          start: day, intake: 700, burn: 8288.297 / 4.184,
+          intervals: [expect.objectContaining({ startAt, endAt, timedIntake: expect.objectContaining({
+            status: 'available', kcal: 700, mealCount: 2,
+          }) })],
+        })]),
+      })
+    }
+  } finally { await host.close() }
+})
+
+it('keeps calendar intake apart from cross-midnight matched intake and labels stale coverage', async () => {
+  const host = await connect()
+  try {
+    const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 30, timezone } })
+    expect(result._meta?.nutritionCharts).toMatchObject({
+      stale: true, latestUpdate: '2026-11-01T13:00:00Z',
+      daily: expect.arrayContaining([
+        expect.objectContaining({ start: '2026-10-31', intake: 350, burn: 8288.297 / 4.184,
+          intervals: [expect.objectContaining({ timedIntake: expect.objectContaining({ status: 'partial', kcal: 290 }) })] }),
+        expect.objectContaining({ start: '2026-11-01', intake: 940, burn: null }),
+      ]),
+    })
+  } finally { await host.close() }
+})
+
+it('excludes an overlap across the shorter window boundary without exposing the preceding cycle', async () => {
+  const host = await connect()
+  try {
+    const base = host.rows.whoop_cycles[0]
+    // The 30-day window begins Oct 6 at 05:00 UTC. The first cycle started Oct 5 local.
+    host.rows.whoop_cycles = [
+      { ...base, cycle_id: '54', provider_interval_start: '2026-10-06T03:00:00Z', provider_interval_end: '2026-10-06T10:00:00Z',
+        provider_updated_at: '2026-11-04T17:00:00Z' },
+      { ...base, provider_interval_start: '2026-10-06T09:00:00Z', provider_interval_end: '2026-10-07T04:00:00Z' },
+    ]
+    for (const days of [30, 90]) {
+      const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days, timezone } })
+      expect(result._meta?.nutritionCharts).toMatchObject({
+        stale: true, latestUpdate: '2026-11-01T13:00:00Z',
+        daily: expect.arrayContaining([expect.objectContaining({ start: '2026-10-06', burn: null,
+          intervals: [expect.objectContaining({ status: 'overlap', timedIntake: null })] })]),
+      })
+      expect(result.structuredContent).toMatchObject({ cycleMatches: [],
+        days: expect.arrayContaining((days === 30 ? ['2026-10-06'] : ['2026-10-05', '2026-10-06'])
+          .map(date => expect.objectContaining({ date, estimatedBurnKcal: null, burnPartial: true, overlapExcluded: true }))),
+        coverage: { whoop: { latestCycleStale: true, latestCycleUpdatedAt: '2026-11-01T13:00:00Z' } },
+        whoopEnergy: { observedCycles: days === 30 ? 1 : 2 } })
+      if (days === 30) expect(JSON.stringify(result)).not.toContain('2026-10-06T03:00:00Z')
+    }
+  } finally { await host.close() }
+})
+
+it('keeps dense 90-day chart and chat totals intact when correction references must be trimmed', async () => {
+  const host = await connect()
+  try {
+    const at = (daysAgo: number) => new Date(Date.parse(readAt) - daysAgo * 86400000).toISOString()
+    const base = host.rows.whoop_cycles[0]
+    host.rows.whoop_cycles = Array.from({ length: 89 }, (_, i) => ({
+      ...base, cycle_id: String(i + 1), provider_interval_start: at(89 - i),
+      provider_interval_end: at(88 - i), provider_updated_at: at(88 - i),
+    }))
+    host.rows.body_composition_measurements = Array.from({ length: 90 }, (_, i) => ({
+      ...host.rows.body_composition_measurements[0], id: '30000000-0000-4000-8000-' + String(i).padStart(12, '0'),
+      measured_on: at(i).slice(0, 10), created_at: at(i),
+    }))
+    host.rows.meals = Array.from({ length: 360 }, (_, i) =>
+      meal('20000000-0000-4000-8000-' + String(i).padStart(12, '0'), at(89 - Math.floor(i / 4)), 500))
+    const result = await host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 90, timezone } })
+    expect(result.isError).toBeFalsy()
+    const facts = result.structuredContent as { days: unknown[]; mealSources: unknown[] }
+    expect(facts.days).toHaveLength(90)
+    expect(facts.mealSources.length).toBeLessThan(200)
+    expect(result.structuredContent).toMatchObject({
+      days: expect.arrayContaining([expect.objectContaining({ date: '2026-11-02', calories: 2000,
+        estimatedBurnKcal: 8288.297 / 4.184 })]),
+    })
+    expect(result._meta?.nutritionCharts).toMatchObject({ daily: expect.arrayContaining([
+      expect.objectContaining({ start: '2026-11-02', intake: 2000, burn: 8288.297 / 4.184 }),
+    ]) })
+  } finally { await host.close() }
 })

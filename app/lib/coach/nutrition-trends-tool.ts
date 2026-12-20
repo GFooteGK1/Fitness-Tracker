@@ -1,4 +1,5 @@
 import { readNutritionTrends, trendsWindow, type TrendsRequest } from '../body-composition/read-trends'
+import { nutritionChartData } from './nutrition-chart-data'
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 
@@ -37,23 +38,47 @@ export function createNutritionTrendsTool(authorize: AuthorizeContextRequest, po
       assertVerifiedContextPrincipal(principal, policy)
       const identity = await db.auth.getUser()
       if (identity.error || identity.data.user?.id !== principal.subject) throw new CoachingContextError(401, 'Authenticated subject mismatch')
-      const trends = await readNutritionTrends(db, principal.subject, window, readAt)
+      const trends = await readNutritionTrends(db, principal.subject, window, readAt, 'plugin-trends')
       // Keep aggregates over the whole range. Send the newest correction sources
       // first, and tell the caller when a narrower/earlier window is needed.
       const entries = trends.entries.slice(0, 200)
       const mealSources = trends.mealSources.slice(-200)
+      const nutritionCharts = nutritionChartData(trends, window.today)
       const structuredContent = {
         ...trends, entries, mealSources,
+        coverage: { ...trends.coverage, whoop: {
+          ...trends.coverage.whoop,
+          latestCycleUpdatedAt: nutritionCharts.latestUpdate,
+          latestCycleStale: nutritionCharts.latestUpdate && window.endDate === window.today ? nutritionCharts.stale : null,
+        } },
+        days: trends.days.map((day, index) => {
+          const row = nutritionCharts.daily[index]
+          return { ...day, calories: row.intake, reviewedCalories: row.reviewed,
+            pendingReviewCalories: row.intake === null ? null : row.pending,
+            estimatedCalories: row.intake === null ? null : row.estimated,
+            estimatedBurnKcal: row.burn, burnPartial: row.burnPartial,
+            ...(row.intervals.some(cycle => cycle.status === 'overlap') ? { overlapExcluded: true } : {}) }
+        }),
+        limitations: [...trends.limitations,
+          'Daily calories include pending review. Estimated calories can overlap either subtotal. The period average uses only fully reviewed completed dates. Cycle matches use timed reviewed meals only.',
+          'Use days[].estimatedBurnKcal for daily burn. It counts whole scored closed WHOOP cycles by local start date, excluding both sides of overlaps. A null is unknown. Do not sum raw cycles or treat cycle dates as midnight-to-midnight burn.'],
         sourceDetails: {
           weighIns: { returned: entries.length, available: trends.entries.length },
           meals: { returned: mealSources.length, available: trends.mealSources.length },
         },
+      }
+      // Dense 90-day windows can exceed the context limit even with 200 sources.
+      // Trim correction references only. Chart aggregates still use the entire read.
+      while (structuredContent.mealSources.length && JSON.stringify(structuredContent).length > COACHING_CONTEXT_MAX_CHARACTERS) {
+        structuredContent.mealSources = structuredContent.mealSources.slice(25)
+        structuredContent.sourceDetails.meals.returned = structuredContent.mealSources.length
       }
       if (JSON.stringify(structuredContent).length > COACHING_CONTEXT_MAX_CHARACTERS) {
         throw new CoachingContextError(503, 'This Nutrition result is too large. Request a shorter window or an earlier end date.')
       }
       return {
         content: [{ type: 'text' as const, text: 'SociusFit saved nutrition trends. Describe the observed records and state their coverage and limits.' }],
+        _meta: { nutritionCharts },
         structuredContent,
       }
     },

@@ -1,6 +1,6 @@
 import { formatUTCAsLocalDateWithOffset, localDateToUTCStart } from '../timezone-utils'
 import { CoachingContextError, contextObject } from './coaching-context'
-import { createOwnedCoachingContextReader, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
+import { createOwnedSessionDraftContextReader, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 import { COACHING_REFERENCE_MAX_DOMAINS, readCoachingReference, type COACHING_REFERENCE_DOMAINS } from './external-coaching-reference'
 import { validatePlanningIntent } from './planning-intent'
 import type { CoachProgramDomainId } from './types'
@@ -10,7 +10,7 @@ const historyDays = 28
 const dayMilliseconds = 86_400_000
 const maximumMovementsPerWorkout = 16
 
-type Context = Awaited<ReturnType<ReturnType<typeof createOwnedCoachingContextReader>>>
+type Context = Awaited<ReturnType<ReturnType<typeof createOwnedSessionDraftContextReader>>>
 type WorkoutToday = Awaited<ReturnType<ReturnType<typeof createWorkoutTodayReader>>>
 type Work = NonNullable<Context['performedWork']>
 type WorkRecord = Work['records'][number]
@@ -176,7 +176,7 @@ export function createSessionDraftEvidenceReader(authorize: AuthorizeContextRequ
   return async (tzOffset: number): Promise<DraftEvidenceResult> => {
     const authorized = await authorize()
     const bound = async () => authorized
-    const context = await createOwnedCoachingContextReader(bound, policy)({ tzOffset, days: historyDays })
+    const context = await createOwnedSessionDraftContextReader(bound, policy)({ tzOffset, days: historyDays })
     const { dailyCheckIn, performedWork: work } = context
     if (dailyCheckIn.status === 'unavailable') return unavailable('Today’s saved check-in could not be verified. Try again.')
     if (dailyCheckIn.status !== 'saved') return needsInput('Can you save today’s check-in before drafting a session?')
