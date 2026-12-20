@@ -57,7 +57,7 @@ it('reports carried sessions and actual resistance work through MCP and isolates
       workoutDate: target.scheduledDate }
     await scalar('SELECT complete_reviewed_session($1,$2,$3) AS value', [targetId, randomUUID(), JSON.stringify(completion)])
     const standaloneBlocks = [{ block_type: 'STRENGTH', title: 'Main work',
-      movements: [{ name: 'Bench press', sets: 4, reps: 5 }] }]
+      movements: [{ name: 'Bench press', sets: 4, reps: 5 }, { name: 'Walking lunge', sets: 4, reps_per_leg: 5 }] }]
     await db.query("INSERT INTO workouts(user_id,workout_date,input_text,blocks) VALUES ($1,$2,'Standalone fixture',$3)",
       [owner, standalone.scheduledDate, JSON.stringify(standaloneBlocks)])
 
@@ -103,7 +103,7 @@ it('reports carried sessions and actual resistance work through MCP and isolates
         resistanceExposure: {
           coverage: { totalWorkouts: 2, returnedWorkouts: 2, retrievalComplete: true },
           muscles: expect.arrayContaining([
-            expect.objectContaining({ muscle: 'quadriceps', physicalSets: 1, recordedRepetitions: 3 }),
+            expect.objectContaining({ muscle: 'quadriceps', physicalSets: 5, recordedRepetitions: 3, setsWithUnknownRepetitions: 4 }),
             expect.objectContaining({ muscle: 'chest', physicalSets: 4, recordedRepetitions: 20, weeksWithReferenceLogged: 1 }),
           ]),
         },
@@ -121,6 +121,7 @@ it('reports carried sessions and actual resistance work through MCP and isolates
       const clientFor = (id: string) => sourceClient(db, id) as Awaited<ReturnType<typeof createServerClient>>
       vi.mocked(createServerClient).mockResolvedValue(clientFor(owner))
       const html = await render()
+      expect(html).toContain('3 recorded, 4 sets unknown')
       for (const phrase of ['barbell back squat', 'Planned 3 sets of 3 reps', '2 unreported',
         'Goal progress unavailable', 'No measured baseline is linked']) expect(html).toContain(phrase)
       expect(await render('2026-09')).toContain('No accepted schedule')

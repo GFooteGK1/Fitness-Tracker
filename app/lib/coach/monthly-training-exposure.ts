@@ -199,6 +199,11 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
       const fieldPath = shape === 'segmented' ? `${path}.performed` : path
       const details = readSets(value)
       if (details.status === 'ambiguous') { omit('ambiguous_set_details', week); return }
+      // Prefer explicit details, but a conflicting summary makes the dose uncertain.
+      const countMismatch = details.status === 'detailed' && typeof value.sets === 'number'
+        && value.sets !== details.items.reduce((sum, item) =>
+          sum + (object(item) && positive(item.sets, 1000) ? item.sets : 1), 0)
+      if (countMismatch) omit('set_count_mismatch', week)
       const readAmount = (set: RecordValue, setPath: string, detailed: boolean) => {
         if (set.completed === false || set.workStatus === 'unsure') { omit('not_confirmed_performed', week); return }
         if (phaseTexts(set).some(text => PREPARATION.test(text))) { omit('preparation', week, false); return }
@@ -222,14 +227,15 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
           if (seenSetIds.has(key)) { omit('duplicate_set_identity', week); return }
           seenSetIds.add(key)
         }
-        if (recordedReps === null || uncertain(origin(`${setPath}.${repsKey}`, 'quantities'))) {
+        const legs = (set.legs === 1 || set.legs === 2) && !uncertain(origin(`${setPath}.legs`, 'quantities')) ? set.legs : null
+        const multiplier = perLeg !== null || perSide ? legs : 1
+        if (recordedReps === null || multiplier === null || uncertain(origin(`${setPath}.${repsKey}`, 'quantities'))) {
           omit('exact_repetitions_unknown', week)
           add(weights, count, null, false, 1, effort.recorded)
           return
         }
-        const legs = set.legs === 1 || set.legs === 2 ? set.legs : null
-        const totalReps = perLeg !== null || perSide ? (legs === null ? null : count * recordedReps * legs) : count * recordedReps
-        add(weights, count, totalReps, isWorking, singleSide || legs === 1 ? 0.5 : 1, effort.recorded)
+        add(weights, count, count * recordedReps * multiplier, isWorking && !countMismatch,
+          singleSide || legs === 1 ? 0.5 : 1, effort.recorded)
         if (!isWorking) omit(effort.recorded ? 'low_recorded_set_effort' : 'working_role_or_effort_unknown', week, !effort.recorded)
       }
       if (details.status === 'detailed') {

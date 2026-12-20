@@ -19,6 +19,31 @@ const month = (workouts: HistoryWorkoutRow[], observed = '2026-11-30', today?: s
   buildMonthlyTrainingExposure(source(workouts), '2026-11-01', '2026-11-30', observed, today)
 
 describe('monthly training exposure', () => {
+  it('does not award working-set credit for unknown or estimated side counts', () => {
+    for (const legs of [undefined, 2]) {
+      const fields = legs ? { 'blocks[0].movements[0].legs': estimated } : {}
+      const report = month([row('lunge', '2026-11-02', [{ block_type: 'STRENGTH', title: 'Main work',
+        movements: [{ name: 'Walking lunge', sets: 4, reps_per_leg: 5, legs }] }], fields)])
+      expect(report.status).toBe('partial')
+      expect(report.coverage.exclusions.exact_repetitions_unknown).toBe(1)
+      const quads = report.muscles.find(m => m.muscle === 'quadriceps')!
+      expect(quads).toMatchObject({ physicalSets: 4, setsWithUnknownRepetitions: 4, fractionalSets: 0 })
+      expect(quads.weeks[1].status).toBe('insufficient_evidence')
+    }
+  })
+
+  it('keeps only detailed amounts and flags a conflicting aggregate set count', () => {
+    const bench = (sets: number) => month([row('bench', '2026-11-02', [
+      segmented('Bench press', { sets, reps: 5, set_details: [{ reps: 5, rir: 1 }] })])])
+    const report = bench(4)
+    expect(report.status).toBe('partial')
+    expect(report.coverage.exclusions.set_count_mismatch).toBe(1)
+    const chest = report.muscles.find(m => m.muscle === 'chest')!
+    expect(chest).toMatchObject({ physicalSets: 1, recordedRepetitions: 5, fractionalSets: 0 })
+    expect(chest.weeks[1].status).toBe('insufficient_evidence')
+    expect(bench(1).status).toBe('available')
+  })
+
   it('uses set detail once and reports direct and indirect sets by observed week', () => {
     const detail = Array.from({ length: 4 }, (_, index) => ({ id: `bench-${index}`, reps: 5 + index, rir: 2 }))
     const report = month([row('worked', '2026-11-02', [segmented('Bench press', { sets: 4, reps: 8, set_details: detail })])])

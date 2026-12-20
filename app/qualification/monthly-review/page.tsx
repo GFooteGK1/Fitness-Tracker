@@ -118,7 +118,10 @@ function ReviewResults({ review }: { review: Awaited<ReturnType<typeof readMonth
           <thead><tr><th scope="col">Muscle</th><th scope="col">Sets</th><th scope="col">Recorded reps</th></tr></thead>
           <tbody>{loggedMuscles.map(muscle => <tr key={muscle.muscle} className="border-t">
             <th scope="row" className="py-2 font-medium">{muscle.muscle}</th>
-            <td>{muscle.physicalSets}</td><td>{muscle.recordedRepetitions}</td>
+            <td>{muscle.physicalSets}</td>
+            <td>{muscle.setsWithUnknownRepetitions === muscle.physicalSets ? 'Unknown'
+              : muscle.setsWithUnknownRepetitions ? `${muscle.recordedRepetitions} recorded, ${muscle.setsWithUnknownRepetitions} sets unknown`
+                : muscle.recordedRepetitions}</td>
           </tr>)}</tbody>
         </table>}
       </section>
