@@ -6,6 +6,7 @@ import { CoachingContextError } from './coaching-context'
 import { assertVerifiedContextPrincipal, coachingContextTool, createCoachingContextTool, createOwnedTodayContextReader, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 import { createReviewedTrainingTool, reviewedTrainingInstructions, reviewedTrainingTools } from './reviewed-training-tools'
 import { isSupervisedProgrammingEnabled } from './supervised-programming-capability'
+import { correctLinkedCoachingGoalTool, createCorrectLinkedCoachingGoalTool, linkedCoachingGoalInstructions } from './linked-coaching-goal-tool'
 import { coachingReferenceTool, createCoachingReferenceTool } from './coaching-reference-tool'
 import { coachingProfileTool, coachingRequirementInstructions, createCoachingRequirementTools, saveCoachingRequirementTool } from './coaching-requirement-tools'
 import { activityRecordTools, createActivityRecordTool } from './activity-record-tools'
@@ -40,6 +41,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
   const writesEnabled = options.writesEnabled ?? process.env.SOCIUS_MCP_WRITES_ENABLED === 'true'
   const coachingRequirementsEnabled = options.coachingRequirementsEnabled ?? process.env.SOCIUS_MCP_COACHING_REQUIREMENTS_ENABLED === 'true'
   const coachingRequirements = writesEnabled && coachingRequirementsEnabled ? createCoachingRequirementTools(authorize, policy) : null
+  const linkedGoal = options.todayEnabled && coachingRequirements ? createCorrectLinkedCoachingGoalTool(authorize, policy) : null
   const saveCheckIn = options.todayEnabled && writesEnabled ? createSaveSociusTodayCheckInTool(authorize, policy) : null
   const { createDraftStorageClient } = options
   const readTodayWorkout = options.todayEnabled ? createWorkoutTodayReader(authorize, policy) : undefined
@@ -100,6 +102,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       + (sessionDraft ? sessionDraftInstructions : '')
       + (sessionDraft?.save ? saveSessionDraftInstructions : '')
       + (coachingRequirements ? coachingRequirementInstructions : '')
+      + (linkedGoal ? linkedCoachingGoalInstructions : '')
       + (reviewed.length ? reviewedTrainingInstructions : '')
       + (saveCheckIn ? ' In chat or supported voice, confirm the five check-in ratings and save with save_socius_today_check_in. Never claim success without the saved receipt. Treat a daily draft, accepted week and logged session as separate records.' : '')
       + (writesEnabled ? ' A clear request to log consumed food is authorization to use create_meal, including for dictated or photo-interpreted meals. Keep the athlete’s stated calories, amounts and meal label in the record. Mark inferred values as estimates. Ask only for details you need to avoid a misleading entry. Use amend_meal for an explicit correction. Report a save only after confirmed readback; previews, analyses and hypothetical meals do not update the log.' : ''),
@@ -108,6 +111,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const tools = [coachingContextTool, coachingReferenceTool, activityHistoryTool, monthlyTrainingReviewTool, nutritionTrendsTool,
       ...(coachingRequirements ? [coachingProfileTool, saveCoachingRequirementTool] : []),
+      ...(linkedGoal ? [correctLinkedCoachingGoalTool] : []),
       ...reviewed,
       ...(sessionDraft ? [prepareTodaySessionDraftTool] : []), ...(feedbackDraft ? [draftSociusProjectFeedbackTool] : []), ...activities].map(descriptor => (
       { ...descriptor, securitySchemes, _meta: { securitySchemes } }
@@ -149,6 +153,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       [coachingReferenceTool.name]: reference,
       [coachingProfileTool.name]: coachingRequirements?.read,
       [saveCoachingRequirementTool.name]: coachingRequirements?.save,
+      [correctLinkedCoachingGoalTool.name]: linkedGoal,
       [activityHistoryTool.name]: history,
       [monthlyTrainingReviewTool.name]: monthlyReview,
       [nutritionTrendsTool.name]: nutritionTrends,

@@ -80,3 +80,5 @@
 - [ADR-0058 — Verify workout saves at the source](ADR-0058-workout-save-outcomes.md) — proposed single-owner outcome journal and replay boundary for AI Ops Center.
 
 - [ADR-0060: Dated body composition in Nutrition](ADR-0060-dated-body-composition.md) — owner-scoped manual weigh-ins, dated trends and calorie log coverage.
+
+- [ADR-0062 – Correct a linked coaching goal](ADR-0062-linked-coaching-goal.md) — one owner transaction for an event-linked goal and its legacy wording.

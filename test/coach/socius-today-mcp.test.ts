@@ -181,7 +181,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
         const tools = (await client.listTools()).tools.map(tool => tool.name)
         expect(tools).toContain('get_coaching_context')
         expect(tools).toContain('create_meal')
-        for (const name of ['get_coaching_profile', 'save_coaching_requirement']) {
+        for (const name of ['get_coaching_profile', 'save_coaching_requirement', 'correct_linked_coaching_goal']) {
           expect(tools.includes(name)).toBe(toolsAvailable)
           expect(client.getInstructions()?.includes(name)).toBe(toolsAvailable)
           // Invalid arguments reach tool validation only for the configured pilot.
