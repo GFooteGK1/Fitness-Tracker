@@ -39,7 +39,11 @@ export function sourceClient(db: PGlite, owner: string, role: 'authenticated' | 
       await db.exec('SAVEPOINT fixture_rpc')
       try {
         const entries = Object.entries(args)
-        const result = await db.query<{ value: unknown }>(`SELECT public.${quote(name)}(${entries.map(([key], index) => `${quote(key)} => $${index + 1}`).join(',')}) AS value`,
+        // PostgREST returns a row array for RETURNS TABLE and a scalar for jsonb.
+        const call = `public.${quote(name)}(${entries.map(([key], index) => `${quote(key)} => $${index + 1}`).join(',')})`
+        const rowSet = ['accept_adaptation_proposal', 'record_reviewed_session_set'].includes(name)
+        const result = await db.query<{ value: unknown }>(rowSet
+          ? `SELECT jsonb_agg(t) AS value FROM ${call} t` : `SELECT ${call} AS value`,
           entries.map(([, value]) => value !== null && typeof value === 'object' ? JSON.stringify(value) : value))
         await db.exec('RELEASE SAVEPOINT fixture_rpc')
         return { data: result.rows[0].value, error: null }
@@ -59,9 +63,28 @@ export function sourceClient(db: PGlite, owner: string, role: 'authenticated' | 
       lte(column: string, value: unknown) { values.push(value); predicates.push(`${quote(column)}<=$${values.length}`); return chain },
       order(column: string, options: { ascending: boolean }) { ordering.push(`${quote(column)} ${options.ascending ? 'ASC' : 'DESC'}`); return chain },
       limit(limit: number) { if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('Invalid fixture limit'); maximum = limit; return chain },
+      maybeSingle() {
+        return chain.then(result => {
+          const { data } = result as { data: unknown[] }
+          if (data.length > 1) throw new Error('Expected at most one row')
+          return { data: data[0] ?? null, error: null }
+        }, (error: unknown) => { throw error })
+      },
       then(onfulfilled: (result: unknown) => unknown, onrejected: (reason: unknown) => unknown) {
         const query = `SELECT ${fields},count(*) OVER()::int AS fixture_count FROM public.${quote(table)}${predicates.length ? ` WHERE ${predicates.join(' AND ')}` : ''}${ordering.length ? ` ORDER BY ${ordering.join(',')}` : ''} LIMIT ${maximum}`
-        return execute(() => db.query<{ payload: Array<Record<string, unknown>> }>(`SELECT coalesce(jsonb_agg(q),'[]'::jsonb) AS payload FROM (${query}) q`, values)).then(result => {
+        return execute(async () => {
+          // Like separate PostgREST requests, a missing optional provider source
+          // must not abort subsequent reads in the enclosing test transaction.
+          await db.exec('SAVEPOINT fixture_read')
+          try {
+            const result = await db.query<{ payload: Array<Record<string, unknown>> }>(`SELECT coalesce(jsonb_agg(q),'[]'::jsonb) AS payload FROM (${query}) q`, values)
+            await db.exec('RELEASE SAVEPOINT fixture_read')
+            return result
+          } catch (error) {
+            await db.exec('ROLLBACK TO SAVEPOINT fixture_read; RELEASE SAVEPOINT fixture_read')
+            throw error
+          }
+        }).then(result => {
           const rows = result.rows[0].payload, count = Number(rows[0]?.fixture_count ?? 0)
           return onfulfilled({ data: rows.map(({ fixture_count: _count, ...row }) => { void _count; return row }), error: null, count })
         }, onrejected)

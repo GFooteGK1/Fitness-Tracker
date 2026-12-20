@@ -66,9 +66,15 @@ The private ChatGPT Today view uses the existing owner OAuth guard. ADR-0048
 adds an explicit check-in save behind the MCP writes flag. `coach_daily_checkins`
 keeps one answer set per owner and local date. ADR-0051 adds five exact 1–5
 ratings and retains historical relative answers with their scale. Today and
-`get_coaching_context` read the same saved answers. Today confirms the save and
-uses the native chat handoff to request the draft under ADR-0052. The chosen LLM owns
-workout authoring.
+`get_coaching_context` read the same saved answers. Chat collects the check-in
+and confirms it from the persisted answers. The chosen LLM owns draft authoring.
+
+Under [ADR-0063](../decisions/ADR-0063-reviewed-training-in-chat.md), the
+Today card shows the local accepted schedule first. Chat can accept an
+eligible reviewed proposal and record actual work through the existing
+supervised resource and ownership checks. A linked completion uses the
+reviewed transaction and a verified workout receipt. The monthly review
+keeps set coverage, exposure and evidence of goal improvement separate.
 
 ADR-0054 and ADR-0056 store validated Today recommendations in the owner’s
 local-day check-in row behind the MCP writes flag. A normal request for today's
@@ -77,11 +83,11 @@ edit conditionally replaces the current draft and records the athlete's feedback
 with that revision. Today confirms the exact draft through the normal read path.
 Changed check-in answers clear the associated draft and edit history.
 
-Saved WHOOP values appear second with source dates and the comparison with a
+Saved WHOOP values include source dates and the comparison with a
 qualifying earlier score. Today checks for newer saved readings while the WHOOP
 card is visible and expanded. Provider timestamps inform the dashboard's
 local-day labels. Check-in guidance does not use those values. The latest
-completed workout appears third in a collapsed card and groups saved sets.
+completed workout appears in a collapsed card and groups saved sets.
 
 History uses owner-scoped reads for training totals, workout mix, recent
 personal records, and past workouts. Its date picker opens on the latest saved

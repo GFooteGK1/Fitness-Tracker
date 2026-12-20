@@ -1,5 +1,7 @@
 # Architecture decisions
 
+- [ADR-0063 — Review and record supervised training in chat](ADR-0063-reviewed-training-in-chat.md) — Today, reviewed sessions, linked completions and monthly evidence.
+
 - [ADR-0057: Personal records from completed rep-max sets](ADR-0057-personal-record-rep-maxes.md) — exact lift and rep count, workout capture projections, history backfill, and release compatibility.
 
 - [ADR-0052: Start the daily draft after saving Today](ADR-0052-start-draft-after-today-check-in.md) - verified save trigger, native ChatGPT handoff and rest-day drafts.

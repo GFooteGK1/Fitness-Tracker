@@ -994,7 +994,7 @@ describe('Today session draft over authenticated stateless MCP', () => {
       try {
         const today = await reopened.callTool(readToday())
         expect(today._meta?.today).toMatchObject({
-          date: localDate, sessionDraftStatus: 'saved', sessionDraft: shownRest._meta?.sessionDraft,
+          date: localDate, schedule: { status: 'rest' }, sessionDraftStatus: 'saved', sessionDraft: shownRest._meta?.sessionDraft,
         })
       } finally { await reopened.close() }
     } finally { await client.close() }

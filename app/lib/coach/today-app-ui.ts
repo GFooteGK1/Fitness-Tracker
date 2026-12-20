@@ -4,14 +4,6 @@ import { chartScript } from './nutrition-chart-ui'
 import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 import { trainingProgressMarkup, trainingProgressScript, trainingProgressStyles } from './training-progress-app-ui'
 
-function scaleOptions(labels: string[]) {
-  return labels.map((label, index) => '<option value="' + (index + 1) + '">' + (index + 1) + ' · ' + label + '</option>').join('\n')
-}
-
-const strainOptions = scaleOptions(['Very high', 'High', 'Moderate', 'Low', 'Very low'])
-const sleepOptions = scaleOptions(['Very poor', 'Poor', 'Fair', 'Good', 'Very good'])
-const motivationOptions = scaleOptions(['Very low', 'Low', 'Moderate', 'High', 'Very high'])
-
 /** A self-contained MCP Apps resource. Athlete data arrives only through the host's tool bridge. */
 export const sociusTodayHtml = String.raw`<!doctype html>
 <html lang="en">
@@ -22,6 +14,16 @@ export const sociusTodayHtml = String.raw`<!doctype html>
   <style>
 ${sociusThemeStyles}
 ${sociusCardStyles}
+    body[data-view="today"] {
+      --background: light-dark(#E9EEF5, #16191D);
+      --surface: light-dark(#FFFFFF, #22252A);
+      --foreground: light-dark(#00173F, #E6ECF5);
+      --muted: light-dark(#515863, #AAB2BF);
+      --accent: light-dark(#476311, #D5F598);
+      --line: light-dark(#CFD7E3, #424955);
+      --action-text: light-dark(#FFFFFF, #16191D);
+      --accent-soft: light-dark(#EEF4E3, #34422B);
+    }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     html, body { overflow: hidden; }
@@ -196,34 +198,16 @@ ${sociusCardStyles}
     button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
     button:disabled { opacity: .7; cursor: wait; }
     #retry { margin-top: .65rem; }
-    #check-in-form { margin-top: .45rem; }
-    #check-in-panel > summary > h2 {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: .15rem .55rem;
-    }
-    #check-in-summary-status { font-size: 1rem; font-weight: 400; letter-spacing: normal; }
-    #check-in-relative { margin-top: .75rem; }
-    .check-in-fields { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
-    .check-in-fields legend { padding: 0; font-weight: 650; }
-    .check-in-grid { display: grid; gap: .6rem; margin-block: .65rem .8rem; }
-    .check-in-grid label { display: grid; gap: .2rem; font-weight: 600; }
-    .check-in-grid select {
-      width: 100%;
-      min-height: 44px;
-      padding: .5rem .6rem;
-      border: 1px solid var(--line);
-      border-radius: .6rem;
-      background: var(--surface);
-      color: var(--foreground);
-      font: inherit;
-      font-weight: 400;
-    }
-    .check-in-grid select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-    #check-in-status:not(:empty) { margin-top: .55rem; }
+    #schedule-card { border-top-width: .35rem; }
+    #schedule-label { font-weight: 700; color: var(--accent); }
+    #schedule-label[data-warning] { color: var(--warning); }
+    #schedule-title { margin-top: .3rem; font-size: clamp(1.5rem, 5.5vw, 2rem); line-height: 1.18; }
+    #schedule-program { margin-top: .3rem; }
+    #schedule-next { margin-top: 1rem; font-weight: 600; }
+    #today-refresh { display: block; margin-top: .6rem; }
+    #today-content > details.socius-card { border-top: 1px solid var(--line); }
+    #check-in-status { margin-top: .75rem; }
     #check-in-status[data-error] { color: var(--danger); }
-    #check-in-submit:disabled { cursor: default; }
     .bullets { list-style: disc; padding-inline-start: 1.2rem; }
     #saved-review {
       margin-bottom: 1rem;
@@ -234,8 +218,6 @@ ${sociusCardStyles}
     }
     #training-session .workout-phase { border-top: 1px solid var(--line); padding-top: .75rem; }
     #training-session .workout-phase li + li { margin-top: .65rem; }
-    #training-session:not([data-held]):has(#draft-refresh-status:not([hidden])) #draft-empty { display: none; }
-    #draft-refresh { margin-top: .65rem; }
     #workout-date { margin-top: .45rem; }
     .workout-phase { margin-top: 1rem; }
     .workout-phase h4 { margin: 0; font-size: 1rem; }
@@ -250,18 +232,22 @@ ${sociusCardStyles}
         --page-inline-gutter: 1.75rem;
         --page-bottom-gutter: 2rem;
       }
-      .check-in-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
 ${activityStyles}
 ${trainingProgressStyles}
     @media (max-width: 23rem) {
-      .view-switch { gap: .35rem; }
+      .view-switch { gap: .35rem; flex-wrap: wrap; }
       .view-switch button { padding-inline: .35rem; }
+    }
+    @media (max-height: 38rem) {
+      body[data-view="today"] #dashboard-scroll { --page-top-gutter: .5rem; }
+      body[data-view="today"] header { margin: 0 0 .75rem; }
+      body[data-view="today"] .brand { margin-bottom: .15rem; }
     }
 ${nutritionStyles}
   </style>
 </head>
-<body>
+<body data-view="today">
   <div id="dashboard-scroll" role="region" aria-label="SociusFit dashboard" tabindex="0">
   <main>
     <header>
@@ -280,70 +266,33 @@ ${nutritionStyles}
       <button id="retry" type="button">Try again</button>
     </section>
     <div id="today-content" hidden>
-      <div id="saved-review" hidden>
+      <div id="saved-review" role="alert" hidden>
         <h3 id="saved-review-title"></h3>
         <p id="saved-review-reason" class="section-note" hidden></p>
       </div>
-      <details id="check-in-panel" class="socius-card" open>
-        <summary>
-          <h2><span id="check-in-title">How I am feeling</span><span id="check-in-summary-status" class="muted" hidden>Saved for today</span></h2>
-        </summary>
-        <div class="socius-card-body">
-          <details id="check-in-relative" class="recovery-timing" hidden>
-            <summary>Saved answers compared with your usual</summary>
-            <ul id="check-in-relative-answers" class="bullets"></ul>
-          </details>
-          <form id="check-in-form" autocomplete="off">
-            <fieldset id="check-in-fields" class="check-in-fields" aria-describedby="check-in-instructions" disabled>
-              <legend>Today’s ratings</legend>
-              <p id="check-in-instructions" class="muted">Rate each from 1 (worst) to 5 (best).</p>
-              <div class="check-in-grid">
-                <label>Stress
-                  <select id="check-in-stress" required>
-                    <option value="" selected disabled>Choose one</option>
-                    ${strainOptions}
-                  </select>
-                </label>
-                <label>Fatigue
-                  <select id="check-in-fatigue" required>
-                    <option value="" selected disabled>Choose one</option>
-                    ${strainOptions}
-                  </select>
-                </label>
-                <label>Sleep
-                  <select id="check-in-sleep" required>
-                    <option value="" selected disabled>Choose one</option>
-                    ${sleepOptions}
-                  </select>
-                </label>
-                <label>Soreness
-                  <select id="check-in-soreness" required>
-                    <option value="" selected disabled>Choose one</option>
-                    ${strainOptions}
-                  </select>
-                </label>
-                <label>Motivation
-                  <select id="check-in-motivation" required>
-                    <option value="" selected disabled>Choose one</option>
-                    ${motivationOptions}
-                  </select>
-                </label>
-              </div>
-            </fieldset>
-            <button id="check-in-submit" type="submit" disabled>Save check-in</button>
-            <p id="check-in-status" role="status" class="muted"></p>
-          </form>
+      <section id="schedule-card" class="socius-card" aria-labelledby="schedule-title">
+        <div role="status" aria-atomic="true">
+          <p id="schedule-label"></p>
+          <h2 id="schedule-title"></h2>
+          <p id="schedule-program" class="muted"></p>
         </div>
-      </details>
-      <details id="accepted-plan-details" class="socius-card" hidden>
-        <summary><h2>Accepted plan for today</h2></summary>
-        <div class="socius-card-body"><ul id="sessions"></ul></div>
-      </details>
-      <details id="training-session" class="socius-card">
-        <summary><h2>Today’s training session</h2></summary>
+        <p id="schedule-next"></p>
+        <details id="accepted-plan-details" class="recovery-timing" hidden>
+          <summary>Session details</summary>
+          <ul id="sessions"></ul>
+        </details>
+        <p id="check-in-status" role="status" class="muted"></p>
+        <details id="check-in-panel" class="recovery-timing" hidden>
+          <summary>Saved ratings</summary>
+          <p id="check-in-scale" class="muted"></p>
+          <ul id="check-in-answers" class="bullets"></ul>
+        </details>
+        <button id="today-refresh" type="button" class="secondary-action">Refresh Today</button>
+        <p id="today-refresh-status" role="status"></p>
+      </section>
+      <details id="training-session" class="socius-card" hidden>
+        <summary><h2>Saved draft</h2></summary>
         <div class="socius-card-body">
-          <p id="draft-empty" class="muted">Save your check-in to get today’s session.</p>
-          <p id="check-in-next" tabindex="-1" hidden><span id="draft-request-status" role="status"></span><span id="draft-manual">Ask <strong id="draft-manual-prompt">“Draft today’s session”</strong> in SociusFit chat.</span></p>
           <article id="saved-session-draft" aria-labelledby="saved-session-title" hidden>
             <p id="saved-session-kind" class="entry-state"></p>
             <h3 id="saved-session-title"></h3>
@@ -367,8 +316,6 @@ ${nutritionStyles}
             </details>
             <p class="section-note muted">Ask in SociusFit chat to adjust this draft.</p>
           </article>
-          <button id="draft-refresh" class="secondary-action" type="button" hidden>Check for saved session</button>
-          <p id="draft-refresh-status" class="section-note muted" role="status" hidden></p>
         </div>
       </details>
       <details id="whoop-panel" class="socius-card" open>
@@ -469,9 +416,6 @@ ${mcpHostBridgeScript}
         },
       });
       const activityDate = byId('activity-date');
-      const checkInForm = byId('check-in-form');
-      const checkInSubmit = byId('check-in-submit');
-      const checkInFields = byId('check-in-fields');
       const checkInInputs = ['stress', 'fatigue', 'sleep', 'soreness', 'motivation'];
       const relativeRatings = {
         lower: 'Lower than usual', usual: 'Usual', higher: 'Higher than usual',
@@ -485,21 +429,12 @@ ${mcpHostBridgeScript}
       let nutritionRefresh = null;
       let nutritionInFlight = false;
       let nutritionSignInRequired = false;
-      let savedAssessment = null;
-      let unconfirmedCheckIn = null;
-      let checkInEnabled = false;
-      let checkInBusy = false;
       let hostSupportsDraft = false;
-      let draftInFlightDay = null;
-      let draftRevision = 0;
-      let draftSavingEnabled = false;
-      let draftStatus = 'missing';
-      let draftPollTimer = null;
-      let draftReadInFlight = null;
       let dayTimer = null;
       let deviceDay = localDayKey(new Date());
       let dayRevision = 0;
       let todayReadRevision = 0;
+      let lastTrainingReadAt = null;
       let whoopRefreshInFlight = false;
       let whoopSignInRequired = false;
       let whoopRefreshTimer = null;
@@ -535,9 +470,48 @@ ${mcpHostBridgeScript}
         return true;
       }
 
-      function renderAcceptedPlan(today) {
-        const statusLabels = { planned: 'Planned', completed: 'Completed', skipped: 'Skipped' };
-        byId('sessions').replaceChildren(...today.sessions.map(session => {
+      // A cached v23 card can outlive its server. v22 supplied dated sessions
+      // and validated drafts, but could not certify rest, absence or workout links.
+      function withLegacySchedule(today) {
+        if (Object.hasOwn(today, 'schedule') || !today.sessions.length) return today;
+        const sessions = today.sessions.map(session => session.status === 'completed'
+          ? { ...session, status: 'unverified' } : session);
+        const status = ['unverified', 'planned', 'skipped'].find(state => sessions.some(row => row.status === state));
+        return { ...today, sessions, schedule: { status } };
+      }
+
+      function renderAcceptedPlan(today, canWrite) {
+        const state = today.schedule?.status;
+        const sessions = ['planned', 'completed', 'skipped', 'unverified'].includes(state) ? today.sessions : [];
+        const planned = sessions.filter(session => session.status === 'planned');
+        const titles = {
+          planned: planned.length > 1 ? planned.length + ' sessions planned' : planned[0]?.title,
+          completed: 'Completed · workout linked',
+          skipped: 'Session skipped',
+          unverified: 'Completion not verified',
+          rest: 'Scheduled rest',
+          none: 'No current plan',
+        };
+        const title = Object.hasOwn(titles, state) && titles[state];
+        const hasPlan = title && state !== 'none';
+        const label = byId('schedule-label');
+        label.textContent = hasPlan ? 'Accepted plan' : 'Training';
+        label.toggleAttribute('data-warning', !title || state === 'unverified');
+        byId('schedule-title').textContent = title || 'Schedule unavailable';
+        setNote('schedule-program', hasPlan ? today.schedule.programTitle : null);
+        const prompts = {
+          planned: canWrite ? 'Log what you did in chat.' : 'Open session details to review your plan.',
+          completed: 'Ask in chat for your monthly training review.',
+          skipped: 'Ask in chat about your next session.',
+          unverified: 'Check your workout history before logging again.',
+          rest: 'Ask in chat about your next session.',
+          none: 'Ask in chat to plan your week.',
+        };
+        byId('schedule-next').textContent = !title ? 'Refresh Today to check your schedule.'
+          : !byId('saved-review').hidden || today.sessionDraftStatus === 'held' ? 'Review your training limits in chat before training.'
+          : prompts[state];
+        const statusLabels = { planned: 'Planned', completed: 'Completed · linked', unverified: 'Link unverified', skipped: 'Skipped' };
+        byId('sessions').replaceChildren(...sessions.map(session => {
           const item = element('li', null, 'entry');
           const heading = element('div', null, 'entry-heading');
           heading.append(element('h3', session.title || 'Training session'));
@@ -553,7 +527,7 @@ ${mcpHostBridgeScript}
           }
           return item;
         }));
-        byId('accepted-plan-details').hidden = today.sessions.length === 0;
+        byId('accepted-plan-details').hidden = sessions.length === 0;
       }
 
       function renderSafetyReview(review) {
@@ -561,19 +535,6 @@ ${mcpHostBridgeScript}
         byId('saved-review').hidden = !showReview;
         setNote('saved-review-title', showReview ? review.title : null);
         setNote('saved-review-reason', showReview ? review.reason : null);
-      }
-
-      function setCheckInStatus(text, isError = false) {
-        const status = byId('check-in-status');
-        status.textContent = text;
-        status.toggleAttribute('data-error', isError);
-      }
-
-      function checkInValues() {
-        return Object.fromEntries(checkInInputs.map(name => {
-          const value = byId('check-in-' + name).value;
-          return [name, value === '' ? null : Number(value)];
-        }));
       }
 
       function isRating(value) {
@@ -593,58 +554,36 @@ ${mcpHostBridgeScript}
         return { status: 'unavailable' };
       }
 
-      function matchesCheckIn(saved, answers) {
-        return !!saved && checkInInputs.every(name => saved[name] === answers[name]);
-      }
-
-      function matchesSavedAssessment(answers) {
-        if (savedAssessment?.scale === 'relative-to-usual') {
-          return checkInInputs.every(name => answers[name] === null);
-        }
-        return matchesCheckIn(savedAssessment?.checkIn, answers);
-      }
-
-      function setSavedAssessment(assessment) {
-        savedAssessment = assessment.status === 'saved' ? assessment : null;
-        const relative = savedAssessment?.scale === 'relative-to-usual' ? savedAssessment.checkIn : null;
-        const detail = byId('check-in-relative');
-        detail.hidden = !relative;
-        if (!relative) detail.open = false;
-        byId('check-in-relative-answers').replaceChildren(...(relative ? checkInInputs.map(name => {
+      function renderCheckIn(today, features) {
+        const assessment = parseAssessment(today.assessment ?? { ...today.checkIn, scale: 'relative-to-usual' });
+        const saved = assessment.status === 'saved';
+        const relative = assessment.scale === 'relative-to-usual';
+        const status = byId('check-in-status');
+        status.textContent = saved ? 'Check-in saved for today.'
+          : assessment.status === 'unavailable' ? 'Check-in unavailable. Refresh Today to check.'
+          : features.checkInEnabled ? 'No check-in saved today.' : 'Check-ins are off.';
+        status.toggleAttribute('data-error', assessment.status === 'unavailable');
+        byId('check-in-panel').hidden = !saved;
+        byId('check-in-scale').textContent = relative ? 'Compared with usual' : '1 (worst) to 5 (best)';
+        byId('check-in-answers').replaceChildren(...(saved ? checkInInputs.map(name => {
           const label = name[0].toUpperCase() + name.slice(1);
-          return element('li', label + ' · ' + relativeRatings[relative[name]]);
+          const answer = assessment.checkIn[name];
+          return element('li', label + ' · ' + (relative ? relativeRatings[answer] : answer));
         }) : []));
-      }
-
-      function canRequestDraft() {
-        return hostSupportsDraft && byId('saved-review').hidden && draftStatus !== 'held';
-      }
-
-      function setDraftFeedback(message, showManual = false) {
-        byId('draft-request-status').textContent = message;
-        byId('draft-manual').hidden = !showManual;
-      }
-
-      function resetDraftFeedback() {
-        draftRevision += 1;
-        window.clearTimeout(draftPollTimer);
-        setNote('draft-refresh-status', null);
-        setDraftFeedback('', true);
       }
 
       function renderTrainingSession(today) {
         const draft = today.sessionDraft;
-        const previousStatus = draftStatus;
         const kinds = { training: 'Training draft', recovery: 'Recovery draft', rest: 'Rest day draft' };
         const phases = [['warmUp', 'Warm-up'], ['mainWork', 'Main work'],
           ['supportingWork', 'Supporting work'], ['cooldown', 'Cool-down']];
         const matchesDay = draft?.date === deviceDay && today.date === deviceDay;
         const hasDraft = today.sessionDraftStatus === 'saved' && matchesDay && Object.hasOwn(kinds, draft.dayType)
           && typeof draft.title === 'string' && phases.every(([key]) => Array.isArray(draft[key]));
-        draftStatus = !byId('saved-review').hidden ? 'held' : hasDraft ? 'saved'
-          : today.sessionDraftStatus === 'saved' ? 'unavailable' : today.sessionDraftStatus ?? 'missing';
-        if (draftStatus !== previousStatus) setNote('draft-refresh-status', null);
-        const visible = draftStatus === 'saved';
+        const visible = byId('saved-review').hidden && hasDraft
+          && (!Object.hasOwn(today, 'schedule') || today.schedule?.status === 'planned' || today.schedule?.status === 'none'
+            || (today.schedule?.status === 'rest' && draft.dayType !== 'training'));
+        byId('training-session').hidden = !visible;
         byId('saved-session-draft').hidden = !visible;
         byId('saved-session-kind').textContent = visible ? kinds[draft.dayType] : '';
         setNote('saved-session-change', visible && today.sessionSaveKind === 'first' ? 'Saved without edits'
@@ -667,70 +606,6 @@ ${mcpHostBridgeScript}
           phase.append(element('h4', label), movements);
           return [phase];
         }) : []));
-        if (visible) {
-          window.clearTimeout(draftPollTimer);
-          setDraftFeedback('');
-        }
-        syncCheckInControls();
-      }
-
-      const missingDraftMessage = 'No saved session is available for today.';
-
-      function syncCheckInControls() {
-        const matchesSaved = matchesSavedAssessment(checkInValues());
-        checkInFields.disabled = !checkInEnabled || checkInBusy;
-        checkInSubmit.disabled = checkInFields.disabled || draftInFlightDay === dayRevision
-          || (matchesSaved && !unconfirmedCheckIn);
-        checkInSubmit.formNoValidate = !!unconfirmedCheckIn;
-        checkInSubmit.textContent = unconfirmedCheckIn ? 'Check save status'
-          : canRequestDraft() ? 'Save check-in & draft session' : 'Save check-in';
-        byId('check-in-summary-status').hidden = !savedAssessment || !matchesSaved || !!unconfirmedCheckIn;
-        const held = draftStatus === 'held' || !byId('saved-review').hidden;
-        byId('training-session').toggleAttribute('data-held', held);
-        const stepAvailable = !unconfirmedCheckIn && matchesSaved && !held && draftStatus !== 'saved';
-        byId('check-in-next').hidden = !stepAvailable;
-        byId('draft-refresh').hidden = !draftSavingEnabled || !savedAssessment || held;
-        byId('draft-refresh').textContent = draftStatus === 'saved' ? 'Refresh saved session' : 'Check for saved session';
-        byId('draft-manual-prompt').textContent = draftSavingEnabled
-          ? '“Draft today’s session and save it to Today”' : '“Draft today’s session”';
-        setNote('draft-empty', held ? 'Review your training safety status before drafting a session.'
-          : draftStatus === 'unavailable' && savedAssessment ? 'The saved session is temporarily unavailable.'
-          : draftStatus === 'missing' && savedAssessment && draftSavingEnabled ? missingDraftMessage
-          : draftStatus === 'saved' || stepAvailable ? null
-          : 'Save your check-in to get today’s session.');
-      }
-
-      function renderCheckIn(today, features) {
-        const assessment = parseAssessment(today.assessment ?? { ...today.checkIn, scale: 'relative-to-usual' });
-        setSavedAssessment(assessment);
-        unconfirmedCheckIn = null;
-        resetDraftFeedback();
-        checkInEnabled = !!today.assessment && features.checkInEnabled === true && assessment.status !== 'unavailable';
-        showSavedCheckInAnswers();
-        syncCheckInControls();
-      }
-
-      function showSavedCheckInAnswers() {
-        const scores = savedAssessment?.scale === '1-to-5' ? savedAssessment.checkIn : null;
-        for (const name of checkInInputs) byId('check-in-' + name).value = scores ? String(scores[name]) : '';
-        if (savedAssessment?.scale === 'relative-to-usual') {
-          setCheckInStatus(checkInEnabled
-            ? 'Previous check-in saved. You can enter 1–5 ratings for today.'
-            : 'Previous check-in saved. 1–5 ratings are currently unavailable.');
-        } else if (savedAssessment) {
-          setCheckInStatus(checkInEnabled ? 'Check-in saved for today.' : 'Check-in saved for today. Editing is currently unavailable.');
-        } else {
-          setCheckInStatus(checkInEnabled ? '' : '1–5 check-ins are currently unavailable.');
-        }
-      }
-
-      function editCheckIn() {
-        if (unconfirmedCheckIn) unconfirmedCheckIn.draftRequested = false;
-        resetDraftFeedback();
-        const matchesSaved = matchesSavedAssessment(checkInValues());
-        setCheckInStatus(unconfirmedCheckIn ? 'Check the previous save before submitting new answers.'
-          : matchesSaved ? 'Check-in saved for today.' : savedAssessment ? 'Unsaved changes.' : '');
-        syncCheckInControls();
       }
 
       function renderLastWorkout(workout) {
@@ -890,7 +765,6 @@ ${mcpHostBridgeScript}
             if (activeView === 'activity') void loadActivity();
           }
         }
-        renderAcceptedPlan(today);
         renderSafetyReview(today.workoutRecommendation);
         renderLastWorkout(today.lastWorkout);
         displayedWorkoutRecoveryKey = today.workoutRecoveryKey ?? null;
@@ -903,11 +777,10 @@ ${mcpHostBridgeScript}
 
       function render(today, features) {
         const hasDate = renderToday(today);
-        draftSavingEnabled = hasDate && features.sessionDraftSavingEnabled === true;
-        renderCheckIn(today, { checkInEnabled: hasDate && features.checkInEnabled });
-        renderTrainingSession(today);
-        byId('check-in-panel').open = !savedAssessment;
-        byId('training-session').open = !!savedAssessment;
+        const training = withLegacySchedule(today);
+        renderAcceptedPlan(training, features.checkInEnabled === true);
+        renderCheckIn(today, features);
+        renderTrainingSession(training);
         const activityAvailable = features.activityEnabled === true && timezone && hasDate;
         const nutritionAvailable = features.nutritionEnabled === true && timezone;
         byId('show-activity').hidden = !activityAvailable;
@@ -928,7 +801,7 @@ ${mcpHostBridgeScript}
 
       function syncTodayVisibility() {
         const isToday = activeView === 'today';
-        const loading = byId('retry').disabled;
+        const loading = byId('retry').disabled && (!byId('today-refresh').disabled || byId('today-date').dateTime !== deviceDay);
         const failed = !!byId('error-message').textContent;
         byId('loading').hidden = !isToday || !loading;
         byId('load-error').hidden = !isToday || !failed;
@@ -937,12 +810,21 @@ ${mcpHostBridgeScript}
         date.hidden = !isToday || loading || failed || !date.dateTime;
       }
 
-      async function loadToday() {
+      function refreshTraining() {
+        if (activeView !== 'today' || document.visibilityState === 'hidden' || lastTrainingReadAt === null
+          || Date.now() - lastTrainingReadAt < 30_000 || byId('error-message').textContent) return;
+        void loadToday(true);
+      }
+
+      async function loadToday(refresh = false) {
         const retry = byId('retry');
         if (retry.disabled || host.closed) return;
         const revision = dayRevision;
         todayReadRevision += 1;
-        byId('whoop-refresh-status').textContent = '';
+        const refreshStatus = byId('today-refresh-status');
+        byId('today-refresh').disabled = refresh;
+        refreshStatus.textContent = refresh ? 'Checking saved training…' : '';
+        if (!refresh) byId('whoop-refresh-status').textContent = '';
         retry.disabled = true;
         byId('error-message').textContent = '';
         syncTodayVisibility();
@@ -970,30 +852,33 @@ ${mcpHostBridgeScript}
             showError(reconnect ? 'Reconnect SociusFit in ChatGPT, then try again.' : 'Your saved training is temporarily unavailable.');
             return;
           }
-          render(result?._meta?.today, result?._meta || {});
+          if (result?._meta?.today?.date !== deviceDay) {
+            showError('Could not verify today’s date. Refresh Today to check your schedule.');
+            return;
+          }
+          render(result._meta.today, result._meta);
+          lastTrainingReadAt = Date.now();
+          if (refresh) refreshStatus.textContent = 'Today refreshed.';
         } catch {
           if (!host.closed && revision === dayRevision) showError('Could not load your saved training. Try again to reconnect to the view.');
         } finally {
           retry.disabled = false;
+          byId('today-refresh').disabled = false;
           if (!host.closed && revision !== dayRevision) void loadToday();
           else syncTodayVisibility();
         }
       }
 
-      async function refreshWhoop({ userRequested = false, whoopOnly = false } = {}) {
+      async function refreshWhoop({ userRequested = false } = {}) {
         const date = byId('today-date').dateTime;
         if (host.closed || activeView !== 'today' || document.visibilityState === 'hidden'
-          || (whoopOnly && !byId('whoop-panel').open)
+          || !byId('whoop-panel').open
           || whoopRefreshInFlight || byId('retry').disabled
           || !date || byId('error-message').textContent || lastWhoopReadAt === null
           || (!userRequested && (whoopSignInRequired || Date.now() - lastWhoopReadAt < whoopRefreshMinAgeMs))) return;
         const revision = todayReadRevision;
         const refreshButton = byId('whoop-refresh');
         const refreshStatus = byId('whoop-refresh-status');
-        if (checkInBusy) {
-          if (userRequested) refreshStatus.textContent = 'Check again after your check-in finishes saving.';
-          return;
-        }
         const tzOffset = new Date().getTimezoneOffset();
         const canRender = () => !host.closed && revision === todayReadRevision
           && activeView === 'today' && document.visibilityState !== 'hidden' && new Date().getTimezoneOffset() === tzOffset;
@@ -1004,7 +889,7 @@ ${mcpHostBridgeScript}
         try {
           const result = await host.request('tools/call', {
             name: 'open_socius_today',
-            arguments: whoopOnly ? { tzOffset, whoopOnly: true } : { tzOffset },
+            arguments: { tzOffset, whoopOnly: true },
           });
           if (refreshTodayIfDateChanged() || !canRender()) return;
           if (result?._meta?.['mcp/www_authenticate']) {
@@ -1038,229 +923,6 @@ ${mcpHostBridgeScript}
         }
       }
 
-      async function refreshSessionDraft(userRequested = false) {
-        const date = byId('today-date').dateTime;
-        const revision = draftRevision;
-        if (!draftSavingEnabled || !savedAssessment || unconfirmedCheckIn || checkInBusy
-          || host.closed || date !== deviceDay || activeView !== 'today' || document.visibilityState === 'hidden'
-          || draftReadInFlight === revision) return null;
-        const button = byId('draft-refresh');
-        const tzOffset = new Date().getTimezoneOffset();
-        const canRender = () => !host.closed && revision === draftRevision
-          && activeView === 'today' && document.visibilityState !== 'hidden'
-          && new Date().getTimezoneOffset() === tzOffset;
-        draftReadInFlight = revision;
-        if (userRequested) setNote('draft-refresh-status', 'Checking for today’s saved session…');
-        button.disabled = true;
-        try {
-          const result = await host.request('tools/call', {
-            name: 'open_socius_today', arguments: { tzOffset, sessionDraftOnly: true },
-          });
-          if (refreshTodayIfDateChanged() || !canRender()) return null;
-          const today = result?._meta?.today;
-          if (result?.isError || today?.date !== date || !today.sessionDraftStatus) {
-            renderTrainingSession({ sessionDraftStatus: 'unavailable' });
-            if (result?._meta?.['mcp/www_authenticate']) {
-              setNote('draft-refresh-status', 'Reconnect SociusFit in ChatGPT to load the saved session.');
-              return 'sign_in';
-            }
-          } else {
-            if (today.assessment) {
-              const assessment = parseAssessment(today.assessment);
-              const changed = assessment.scale !== savedAssessment?.scale
-                || !matchesCheckIn(assessment.checkIn, savedAssessment?.checkIn ?? {});
-              if (changed) {
-                const hadEdits = !matchesSavedAssessment(checkInValues());
-                setSavedAssessment(assessment);
-                if (hadEdits) setCheckInStatus('Unsaved changes.');
-                else showSavedCheckInAnswers();
-              }
-            }
-            if (today.workoutRecommendation) renderSafetyReview(today.workoutRecommendation);
-            renderTrainingSession(today);
-          }
-        } catch {
-          if (refreshTodayIfDateChanged() || !canRender()) return null;
-          renderTrainingSession({ sessionDraftStatus: 'unavailable' });
-        } finally {
-          if (draftReadInFlight === revision) {
-            draftReadInFlight = null;
-            button.disabled = false;
-          }
-        }
-        if (userRequested) setNote('draft-refresh-status', draftStatus === 'saved' ? 'Today’s session is ready.'
-          : draftStatus === 'unavailable' ? 'The saved session is temporarily unavailable.'
-          : draftStatus === 'missing' ? missingDraftMessage : null);
-        return draftStatus;
-      }
-
-      function waitForSessionDraft(canReport) {
-        const delays = [3000, 5000, 8000, 12000, 15000, 15000];
-        function scheduleRead() {
-          if (!canReport() || draftStatus === 'saved' || draftStatus === 'held') return;
-          const delay = delays.shift();
-          if (delay === undefined) {
-            setDraftFeedback('Today’s session is still pending. Check for the saved session or continue in chat. ', true);
-            return;
-          }
-          draftPollTimer = window.setTimeout(async () => {
-            if (!canReport()) return;
-            const status = await refreshSessionDraft();
-            if (status !== 'sign_in') scheduleRead();
-            else setDraftFeedback('', true);
-          }, delay);
-        }
-        scheduleRead();
-      }
-
-      async function requestSessionDraft(date, tzOffset, checkInRevision, isCurrent) {
-        if (!canRequestDraft() || !isCurrent() || activeView !== 'today'
-          || document.visibilityState !== 'visible' || byId('today-date').dateTime !== date
-          || date !== deviceDay || new Date().getTimezoneOffset() !== tzOffset
-          || draftInFlightDay === dayRevision) return;
-        if (draftSavingEnabled && (typeof checkInRevision !== 'string'
-          || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(checkInRevision))) return;
-        const day = dayRevision;
-        const revision = draftRevision;
-        const canReport = () => isCurrent() && revision === draftRevision;
-        draftInFlightDay = day;
-        setDraftFeedback('Requesting a session draft in SociusFit chat…');
-        syncCheckInControls();
-        try {
-          const result = await host.request('ui/message', {
-            role: 'user',
-            content: [{
-              type: 'text',
-              text: 'Draft today’s session. Use expectedLocalDate ' + date + ' and browser tzOffset ' + tzOffset + ' minutes (JavaScript getTimezoneOffset).'
-                + (draftSavingEnabled ? ' Pass expectedCheckInRevision ' + checkInRevision + ' unchanged to prepare_today_session_draft.'
-                  + ' Use save_today_session_draft to validate and save the session to Today.' : ''),
-            }],
-          });
-          if (!result || typeof result !== 'object' || Array.isArray(result) || result.isError) {
-            throw new Error('Draft request was not acknowledged');
-          }
-          if (canReport()) {
-            if (draftSavingEnabled) {
-              setDraftFeedback('Preparing today’s session in SociusFit chat…');
-              waitForSessionDraft(canReport);
-            } else {
-              setDraftFeedback('Draft requested. If no draft appears, ask “Draft today’s session” in SociusFit chat.');
-            }
-          }
-        } catch {
-          if (canReport()) {
-            setDraftFeedback('Could not confirm the draft request. Check SociusFit chat before asking again. ', true);
-            if (draftSavingEnabled) waitForSessionDraft(canReport);
-          }
-        } finally {
-          if (draftInFlightDay === day) {
-            draftInFlightDay = null;
-            syncCheckInControls();
-          }
-        }
-      }
-
-      async function submitCheckIn(event) {
-        event.preventDefault();
-        if (host.closed || refreshTodayIfDateChanged() || checkInSubmit.disabled) return;
-        const checkIn = checkInValues();
-        if (!unconfirmedCheckIn && (!checkInForm.reportValidity() || !checkInInputs.every(name => isRating(checkIn[name])))) return;
-        const date = byId('today-date').dateTime;
-        const tzOffset = new Date().getTimezoneOffset();
-        const revision = dayRevision;
-        const submittedAnswers = unconfirmedCheckIn?.answers ?? checkIn;
-        const answersStillMatch = matchesCheckIn(submittedAnswers, checkIn);
-        const draftRequested = unconfirmedCheckIn
-          ? unconfirmedCheckIn.draftRequested && answersStillMatch
-          : canRequestDraft();
-        let confirmed = false;
-        let confirmedRevision;
-        checkInBusy = true;
-        resetDraftFeedback();
-        syncCheckInControls();
-        const isCurrent = () => !refreshTodayIfDateChanged() && !host.closed && revision === dayRevision;
-        try {
-          if (!unconfirmedCheckIn) {
-            setCheckInStatus('Saving today’s check-in…');
-            let connectionRejected = false;
-            const result = await host.request('tools/call', {
-              name: 'save_socius_today_check_in', arguments: { date, tzOffset, checkIn: submittedAnswers },
-            }).catch(error => {
-              connectionRejected = error.code === -32601 || error.code === -32602;
-              return null;
-            });
-            if (!isCurrent()) return;
-            if (result?._meta?.['mcp/www_authenticate']) {
-              setCheckInStatus('Reconnect SociusFit in ChatGPT to save your check-in.', true);
-              return;
-            }
-            const receipt = result?._meta?.savedCheckIn;
-            if (!result?.isError && receipt?.date === date && matchesCheckIn(receipt.checkIn, submittedAnswers)) {
-              confirmed = true;
-              confirmedRevision = receipt.revision;
-              return;
-            }
-            unconfirmedCheckIn = { answers: submittedAnswers, draftRequested, connectionRejected };
-          }
-          setCheckInStatus('Checking whether your answers were saved…');
-          const result = await host.request('tools/call', {
-            name: 'open_socius_today', arguments: { tzOffset },
-          });
-          if (!isCurrent()) return;
-          if (result?._meta?.['mcp/www_authenticate']) {
-            setCheckInStatus('Reconnect SociusFit in ChatGPT to confirm whether your check-in was saved.', true);
-            return;
-          }
-          const today = result?._meta?.today;
-          const stored = parseAssessment(today?.assessment);
-          if (result?.isError || today?.date !== date || stored.status === 'unavailable') {
-            setCheckInStatus('Could not confirm the check-in was saved. Try again to check.', true);
-            return;
-          }
-          renderSafetyReview(today.workoutRecommendation);
-          const { connectionRejected } = unconfirmedCheckIn;
-          unconfirmedCheckIn = null;
-          setSavedAssessment(stored);
-          renderTrainingSession(today);
-          confirmed = stored.scale === '1-to-5' && matchesCheckIn(stored.checkIn, submittedAnswers);
-          confirmedRevision = stored.revision;
-          if (!confirmed) {
-            if (connectionRejected) {
-              setCheckInStatus('The SociusFit connection rejected the check-in request. Select Refresh tools in SociusFit’s ChatGPT settings, then reopen the app and try again.', true);
-            } else if (stored.status === 'missing') {
-              setCheckInStatus('Your check-in wasn’t saved. Your answers are still here. Try saving again.', true);
-            } else {
-              setCheckInStatus('The saved answers don’t match. Save again to use these answers.', true);
-            }
-          }
-        } catch {
-          if (isCurrent()) setCheckInStatus('Could not confirm the check-in was saved. Try again to check.', true);
-        } finally {
-          if (revision === dayRevision) {
-            checkInBusy = false;
-            if (confirmed) {
-              if (!matchesSavedAssessment(submittedAnswers)) renderTrainingSession({});
-              setSavedAssessment({ status: 'saved', scale: '1-to-5', checkIn: submittedAnswers });
-              unconfirmedCheckIn = null;
-              setCheckInStatus(answersStillMatch ? 'Check-in saved for today.'
-                : 'Your previous check-in was saved. Save again to use your edited answers.');
-              if (answersStillMatch && activeView === 'today') {
-                const focusWasInside = document.activeElement === document.body || checkInForm.contains(document.activeElement);
-                byId('check-in-panel').open = false;
-                byId('training-session').open = true;
-                syncCheckInControls();
-                if (focusWasInside) {
-                  const next = byId('check-in-next');
-                  (next.hidden ? byId('training-session').querySelector('summary') : next).focus();
-                }
-              }
-            }
-            syncCheckInControls();
-            if (confirmed && draftRequested) void requestSessionDraft(date, tzOffset, confirmedRevision, isCurrent);
-          }
-        }
-      }
-
       function localDayKey(date) {
         return [String(date.getFullYear()).padStart(4, '0'),
           String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
@@ -1277,11 +939,9 @@ ${mcpHostBridgeScript}
 
         deviceDay = currentDay;
         dayRevision += 1;
-        checkInBusy = false;
-        draftSavingEnabled = false;
-        renderCheckIn({}, {});
-        renderTrainingSession({});
-        byId('check-in-panel').open = true;
+        byId('today-content').hidden = true;
+        byId('today-date').hidden = true;
+        byId('check-in-panel').open = false;
         byId('training-session').open = false;
         byId('accepted-plan-details').open = false;
         byId('last-workout').open = false;
@@ -1342,7 +1002,7 @@ ${mcpHostBridgeScript}
           || byId('recovery-status').dataset.state === 'disconnected') {
           stopWhoopRefresh();
         } else if (whoopRefreshTimer === null) {
-          whoopRefreshTimer = window.setInterval(() => void refreshWhoop({ whoopOnly: true }), whoopRefreshIntervalMs);
+          whoopRefreshTimer = window.setInterval(() => void refreshWhoop(), whoopRefreshIntervalMs);
         }
       }
 
@@ -1350,7 +1010,6 @@ ${mcpHostBridgeScript}
         stopNutritionRefresh();
         stopWhoopRefresh();
         window.clearTimeout(dayTimer);
-        window.clearTimeout(draftPollTimer);
       }
 
       async function loadNutrition(userRequested = false) {
@@ -1519,8 +1178,7 @@ ${mcpHostBridgeScript}
         syncWhoopRefreshTimer();
         if (document.visibilityState === 'hidden') return;
         if (!refreshTodayIfDateChanged()) {
-          void refreshWhoop();
-          void refreshSessionDraft();
+          refreshTraining();
         }
         refreshNutrition();
       }
@@ -1530,14 +1188,14 @@ ${mcpHostBridgeScript}
         const button = byId('show-' + view);
         if (activeView === view || button.hidden) return;
         activeView = view;
+        document.body.dataset.view = view;
         byId('view-title').textContent = button.textContent;
         for (const key of views) {
           byId('show-' + key).setAttribute('aria-pressed', String(key === view));
           if (key !== 'today') byId(key + '-content').hidden = key !== view;
         }
         if (view === 'today' && !refreshTodayIfDateChanged()) {
-          void refreshWhoop();
-          void refreshSessionDraft();
+          refreshTraining();
         }
         syncTodayVisibility();
         dashboardScroll.scrollTop = 0;
@@ -1560,7 +1218,7 @@ ${mcpHostBridgeScript}
       byId('whoop-panel').addEventListener('toggle', event => {
         if (event.currentTarget.isConnected) syncWhoopRefreshTimer();
       });
-      byId('whoop-refresh').addEventListener('click', () => void refreshWhoop({ userRequested: true, whoopOnly: true }));
+      byId('whoop-refresh').addEventListener('click', () => void refreshWhoop({ userRequested: true }));
       byId('whoop-settings').addEventListener('click', async event => {
         const button = event.currentTarget;
         if (host.closed || button.hidden || button.disabled) return;
@@ -1583,10 +1241,8 @@ ${mcpHostBridgeScript}
       activityDate.addEventListener('change', loadActivity);
       byId('activity-retry').addEventListener('click', loadActivity);
 
-      checkInForm.addEventListener('change', editCheckIn);
-      checkInForm.addEventListener('submit', submitCheckIn);
-      byId('draft-refresh').addEventListener('click', () => void refreshSessionDraft(true));
-      byId('retry').addEventListener('click', loadToday);
+      byId('today-refresh').addEventListener('click', () => { if (!refreshTodayIfDateChanged()) void loadToday(true); });
+      byId('retry').addEventListener('click', () => void loadToday());
       refreshTodayIfDateChanged();
       void loadToday();
     })();
