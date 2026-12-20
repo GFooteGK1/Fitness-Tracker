@@ -65,6 +65,7 @@ function ReviewResults({ review }: { review: Awaited<ReturnType<typeof readMonth
   const due = adherence.followThrough
   const sets = adherence.reviewedSets
   const loggedMuscles = resistanceExposure.muscles.filter(muscle => muscle.physicalSets > 0)
+  const { counted, coverage } = resistanceExposure
 
   return (
     <>
@@ -114,6 +115,12 @@ function ReviewResults({ review }: { review: Awaited<ReturnType<typeof readMonth
         {resistanceExposure.status === 'no_qualifying_records' ? <p>No qualifying resistance work was recorded.</p> : null}
         {resistanceExposure.status === 'unavailable' ? <p>Workout records unavailable.</p> : null}
         {resistanceExposure.status === 'partial' ? <p>Workout evidence is incomplete.</p> : null}
+        {counted && <p>{counted.physicalSets} sets, {counted.setsWithUnknownRepetitions === counted.physicalSets
+          ? 'reps unknown' : `${counted.recordedRepetitions} recorded reps`}. Each set can appear under several muscles.</p>}
+        {coverage.notCounted.map(({ date, status, reason }) =>
+          <p key={date + reason}>{date} · {status}. {reason}</p>)}
+        {coverage.partialWeeks.map(week =>
+          <p key={week.observedStartsOn}>Partial week · {week.observedStartsOn} through {week.observedEndsOn}</p>)}
         {loggedMuscles.length > 0 && <table className="w-full text-left">
           <thead><tr><th scope="col">Muscle</th><th scope="col">Sets</th><th scope="col">Recorded reps</th></tr></thead>
           <tbody>{loggedMuscles.map(muscle => <tr key={muscle.muscle} className="border-t">

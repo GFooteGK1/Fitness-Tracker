@@ -12,14 +12,96 @@ import { reviewedSessionActivities } from '@/app/lib/coach/reviewed-session-cont
 import { reviewedCompletion } from '../fixtures/reviewed-completion'
 import { reviewedSetReport } from '../fixtures/reviewed-set-report'
 import { lifecycleIds, sourceClient, supervisedLifecycleFixture } from './supervised-lifecycle-fixture'
+import { mcpOwnerClient } from './mcp-activity-fixture'
+import { sqlFile } from './fixture'
 
 let fixture: Awaited<ReturnType<typeof supervisedLifecycleFixture>>
 vi.mock('@/app/lib/auth/supabase-server', () => ({ createServerClient: vi.fn() }))
 
 beforeAll(async () => {
   fixture = await supervisedLifecycleFixture(false, true, false, '2026-10-05', '2026-10-04T21:00:00Z')
+  await fixture.db.exec(sqlFile('supabase/migrations/20260926120000_workout_save_recovery.sql'))
 }, 30_000)
 afterAll(async () => { await fixture?.db.close() })
+
+it('saves a standalone bench ladder once and keeps uncertain logs out of the MCP review totals', async () => {
+  const { db, actor } = fixture
+  const { owner } = lifecycleIds
+  const policy = { clientId: 'test-client', issuer: 'https://test.invalid', resource: 'https://test.invalid/api/mcp' }
+  const principal = { ...policy, subject: owner, role: 'authenticated', expiresAt: Date.now() + 60_000 }
+  const server = createCoachingContextMcpServer(async () => ({ db: mcpOwnerClient(db, owner).db, principal }),
+    policy, { writesEnabled: true })
+  const client = new Client({ name: 'monthly-exposure-db-fixture', version: '1.0.0' })
+  const [transport, host] = InMemoryTransport.createLinkedPair()
+  await db.exec('BEGIN')
+  try {
+    await actor()
+    await server.connect(host)
+    await client.connect(transport)
+    const { tools } = await client.listTools()
+    expect(tools.find(tool => tool.name === 'create_workout')?.description).toContain('performed.set_details')
+    const reported = { origin: 'athlete_reported', reviewState: 'athlete_confirmed', sourceReferences: ['synthetic:bench'] }
+    const block = (title: string, performed: unknown) => ({ block_type: 'STRENGTH', title,
+      segments: [{ rounds: null, events: [{ movement_name: 'Bench', performed }] }] })
+    const sets = (ladder: number[], value: number) => ({ sets: ladder.length,
+      set_details: ladder.map(reps => ({ id: randomUUID(), reps, load: { value, unit: 'lb' } })) })
+    const record = { workout_date: '2026-12-20', input_text: 'Five working sets of bench at 155 lb: 3, 4, 5, 6, 7',
+      notes: 'RPE 8 across the ladder', blocks: [block('Warm-up', sets([8], 95)), block('Working sets', sets([3, 4, 5, 6, 7], 155))] }
+    const save = async (input: Record<string, unknown>) => {
+      const result = await client.callTool({ name: 'create_workout', arguments: input })
+      expect(result.isError, JSON.stringify(result.content)).toBe(false)
+      expect(result.structuredContent).toMatchObject({ activity: { state: 'saved', readback: 'verified_saved_revision',
+        receipt: { entityKind: 'workout', revision: 1 } } })
+      return (result.structuredContent as { activity: unknown }).activity
+    }
+    const fields = { workout_date: reported, input_text: reported, blocks: reported, quantities: reported }
+    const input = { requestId: randomUUID(), record, provenance: { occurrence: reported, fields: { ...fields, notes: reported } } }
+    const first = await save(input)
+    expect(first).toMatchObject({ savedRecord: { ...record, rpe: null } })
+    expect(await save(input)).toEqual(first)
+    await save({ requestId: randomUUID(), record: { workout_date: '2026-12-18',
+      input_text: 'Bench reps recorded without set counts', blocks: [block('Strength', { reps: 5 })] },
+      provenance: { occurrence: reported, fields } })
+    await save({ requestId: randomUUID(), record: { workout_date: '2026-12-14', input_text: 'Confirmed QWIK encounter',
+      blocks: [block('Strength', sets([2, 2, 3, 3, 3], 135))] }, provenance: { occurrence: reported, fields: {
+        ...fields, quantities: { ...reported, origin: 'imported_unverified', reviewState: 'unreviewed' },
+      } } })
+
+    // Use a fresh authenticated reader after the real SQL capture timestamp.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime('2099-01-01T12:00:00Z')
+    const read = createCoachingContextMcpServer(async () => ({ db: sourceClient(db, owner),
+      principal: { ...principal, expiresAt: Date.now() + 60_000 } }), policy, { writesEnabled: false })
+    const reader = new Client({ name: 'monthly-reader', version: '1.0.0' })
+    const [readTransport, readHost] = InMemoryTransport.createLinkedPair()
+    try {
+      await read.connect(readHost)
+      await reader.connect(readTransport)
+      const result = await reader.callTool({ name: 'get_monthly_training_review',
+        arguments: { month: '2026-12', timezone: 'America/Chicago' } })
+      expect(result.structuredContent).toMatchObject({ review: {
+        adherence: { status: 'no_accepted_plan', followThrough: { recordedCompletionRatio: null } },
+        resistanceExposure: { status: 'partial',
+          counted: { physicalSets: 5, recordedRepetitions: 25, setsWithUnknownEffort: 5 },
+          coverage: { totalWorkouts: 3, exclusions: { preparation: 1 }, notCounted: [
+            { date: '2026-12-14', reason: expect.stringMatching(/imported/i) },
+            { date: '2026-12-18', reason: expect.stringMatching(/set count/i) },
+          ] },
+          muscles: expect.arrayContaining([expect.objectContaining({ muscle: 'chest', fractionalSets: 5 })]),
+        },
+        goalOutcomes: { status: 'not_assessed', improvement: null },
+      } })
+    } finally {
+      await reader.close()
+      await read.close()
+    }
+  } finally {
+    vi.useRealTimers()
+    await client.close()
+    await server.close()
+    await db.exec('ROLLBACK; RESET ROLE')
+  }
+}, 30_000)
 
 it('reports carried sessions and actual resistance work through MCP and isolates another owner', async () => {
   const { db, actor, scalar, original } = fixture
@@ -122,6 +204,8 @@ it('reports carried sessions and actual resistance work through MCP and isolates
       vi.mocked(createServerClient).mockResolvedValue(clientFor(owner))
       const html = await render()
       expect(html).toContain('3 recorded, 4 sets unknown')
+      expect(html).toContain('logged, not counted yet')
+      expect(html).toContain('Partial week')
       for (const phrase of ['barbell back squat', 'Planned 3 sets of 3 reps', '2 unreported',
         'Goal progress unavailable', 'No measured baseline is linked']) expect(html).toContain(phrase)
       expect(await render('2026-09')).toContain('No accepted schedule')

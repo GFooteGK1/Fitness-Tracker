@@ -11,7 +11,9 @@ const finalWorkoutDetail = 'Cooldown: easy walk · 5 min'
 const toolResults = {
   open_socius_today: {
     today: {
-      date, readAt, sessions: [], recentWork: [],
+      date, readAt, recentWork: [], assessment: { status: 'missing' },
+      schedule: { status: 'planned', programTitle: 'Strength · Week 3' },
+      sessions: [{ title: 'Bench press ladder', status: 'planned', details: ['155 lb · 3, 4, 5, 6, 7 reps'] }],
       recovery: { status: 'saved', recoveryScore: 36, sleepPerformance: 79, strainScore: 0.5 },
       lastWorkout: {
         status: 'available', date: latestWorkoutDate,
@@ -65,8 +67,8 @@ const toolResults = {
 type HostRequest = {
   method: string
   params?: {
-    name?: keyof typeof toolResults | 'save_socius_today_check_in' | 'get_nutrition_trends'
-    arguments?: { days?: number; timezone?: string; date?: string, checkIn?: Record<string, number>, sessionDraftOnly?: boolean, whoopOnly?: boolean }
+    name?: keyof typeof toolResults | 'get_nutrition_trends'
+    arguments?: { days?: number; timezone?: string; date?: string, whoopOnly?: boolean }
     content?: { text: string }[]
   }
 }
@@ -79,7 +81,7 @@ function defaultHostResponse({ method, params }: HostRequest) {
   if (name === 'show_socius_activity' && params?.arguments?.date) {
     return { _meta: { activity: { ...toolResults[name].activity, date: params.arguments.date } } }
   }
-  return { _meta: name && name !== 'save_socius_today_check_in' && name !== 'get_nutrition_trends' ? toolResults[name] : undefined }
+  return { _meta: name && name !== 'get_nutrition_trends' ? toolResults[name] : undefined }
 }
 
 async function openDashboard(page: Page, respond: (request: HostRequest) => unknown = defaultHostResponse) {
@@ -116,7 +118,7 @@ async function openDashboard(page: Page, respond: (request: HostRequest) => unkn
 test.describe('SociusFit Today’s training session', () => {
   test.use({ isMobile: true, hasTouch: true })
 
-  test('WHOOP shares the session card style and keeps saved recovery through disclosure and refresh', async ({ page }) => {
+  test('WHOOP follows the accepted session and keeps saved recovery through disclosure and refresh', async ({ page }) => {
     const saved = toolResults.open_socius_today
     let recoveryScore = saved.today.recovery.recoveryScore
     let reads = 0
@@ -138,8 +140,8 @@ test.describe('SociusFit Today’s training session', () => {
       } } }
     })
 
-    const session = widget.locator('#training-session')
-    const sessionSummary = widget.locator('#training-session > summary')
+    const session = widget.locator('#schedule-card')
+    const sessionSummary = widget.locator('#accepted-plan-details > summary')
     const whoop = widget.locator('#whoop-panel')
     const whoopSummary = widget.locator('#whoop-panel > summary')
     const details = whoop.locator('#whoop-details')
@@ -150,8 +152,7 @@ test.describe('SociusFit Today’s training session', () => {
       return { accent: style.borderTopColor, thickness: style.borderTopWidth, radius: style.borderTopLeftRadius }
     })
     expect(Number.parseFloat(sessionStyle.thickness)).toBeGreaterThan(1)
-    await expect(whoop).toHaveCSS('border-top-color', sessionStyle.accent)
-    await expect(whoop).toHaveCSS('border-top-width', sessionStyle.thickness)
+    await expect(whoop).toHaveCSS('border-top-width', '1px')
     await expect(whoop).toHaveCSS('border-top-left-radius', sessionStyle.radius)
     expect((await whoopSummary.boundingBox())?.height).toBeGreaterThanOrEqual(44)
 
@@ -159,13 +160,15 @@ test.describe('SociusFit Today’s training session', () => {
     await expect(whoop.locator('#sleep-score-value')).toHaveText('79%')
     await expect(score).toHaveText('36%')
     await expect(whoop.locator('#strain-score-value')).toHaveText('0.5')
-    await widget.locator('#check-in-panel > summary').press('Enter')
+    await sessionSummary.press('Enter')
+    await expect(widget.getByText('155 lb · 3, 4, 5, 6, 7 reps')).toBeVisible()
+    await sessionSummary.press('Enter')
     await whoopSummary.press('Space')
     await expect(whoop).toHaveJSProperty('open', false)
     await expect(score).toBeHidden()
     await whoopSummary.tap()
     await expect(score).toBeVisible()
-    await expect(session).toHaveJSProperty('open', false)
+    await expect(widget.locator('#accepted-plan-details')).toHaveJSProperty('open', false)
 
     await details.locator('summary').press('Enter')
     await expect(details.getByText('Session RPE', { exact: true })).toBeVisible()
@@ -208,89 +211,50 @@ test.describe('SociusFit Today’s training session', () => {
       supportingWork: [], cooldown: [], scaleWhen: 'Reps slow down.', stopWhen: 'Pain changes your technique.',
       sourceDates: ['2026-11-22'], historyComplete: true,
     }
-    const checkInRevision = '45c42d22-ed2a-47a9-a226-1f5064fe98ff'
     let currentDate = date
-    let savedCheckIn: { date?: string, checkIn?: Record<string, number> } = {}
-    let requestText = ''
-    let draftReady = false
-    let completedDraft: typeof draft | undefined
+    let savedInChat = false
     const widget = await openDashboard(page, request => {
-      const { method, params } = request
-      if (method === 'ui/initialize') return { hostContext, hostCapabilities: { message: { text: {} } } }
-      if (method === 'ui/message') {
-        requestText = params?.content?.[0]?.text ?? ''
-        return {}
-      }
-      if (params?.name === 'save_socius_today_check_in') {
-        savedCheckIn = params.arguments ?? {}
-        return { _meta: { savedCheckIn: { ...savedCheckIn, revision: checkInRevision } } }
-      }
-      if (params?.name !== 'open_socius_today') return defaultHostResponse(request)
-
-      const isDraftRead = params.arguments?.sessionDraftOnly === true
-      if (isDraftRead && draftReady && savedCheckIn.date === draft.date && requestText.includes(checkInRevision)) {
-        completedDraft = draft
-      }
-      const sessionDraft = completedDraft?.date === currentDate ? completedDraft : undefined
-      const session = { date: currentDate, sessionDraftStatus: sessionDraft ? 'saved' : 'missing', sessionDraft }
-      if (isDraftRead) return { _meta: { today: session } }
+      if (request.params?.name !== 'open_socius_today') return defaultHostResponse(request)
       const saved = toolResults.open_socius_today
-      const assessment = savedCheckIn.date === currentDate
-        ? { status: 'saved', scale: '1-to-5', checkIn: savedCheckIn.checkIn, revision: checkInRevision }
-        : { status: 'missing' }
-      return { _meta: { ...saved, sessionDraftSavingEnabled: true, today: { ...saved.today, ...session, assessment } } }
+      const ready = savedInChat && currentDate === date
+      const assessment = ready ? { status: 'saved', scale: '1-to-5',
+        checkIn: { stress: 4, fatigue: 4, sleep: 4, soreness: 4, motivation: 4 } } : { status: 'missing' }
+      return { _meta: { ...saved, today: { ...saved.today, date: currentDate, assessment,
+        sessionDraftStatus: ready ? 'saved' : 'missing', sessionDraft: ready ? draft : undefined } } }
     })
 
     const checkIn = widget.locator('#check-in-panel')
-    const checkInToggle = checkIn.locator('summary').first()
     const session = widget.locator('#training-session')
     const sessionToggle = session.locator('summary').first()
     const heading = session.getByRole('heading', { name: draft.title })
-    await expect(widget.getByLabel('Stress')).toBeEnabled()
-    await expect(checkInToggle.getByText('How I am feeling', { exact: true })).toBeVisible()
-    await expect(sessionToggle).toHaveText('Today’s training session')
-    await expect(checkIn).toHaveJSProperty('open', true)
-    await checkInToggle.tap()
-    await expect(checkIn).toHaveJSProperty('open', false)
+    await expect(widget.locator('#schedule-title')).toHaveText('Bench press ladder')
+    await expect(widget.locator('#today-content input, #today-content select, #today-content form')).toHaveCount(0)
+    await expect(session).toBeHidden()
+    await expect(checkIn).toBeHidden()
+    savedInChat = true
+    await widget.getByRole('button', { name: 'Refresh Today' }).press('Enter')
+    await expect(widget.locator('#check-in-status')).toHaveText('Check-in saved for today.')
+    await expect(sessionToggle).toHaveText('Saved draft')
     await expect(session).toHaveJSProperty('open', false)
-    await checkInToggle.press('Enter')
-    await expect(checkIn).toHaveJSProperty('open', true)
-
-    for (const label of ['Stress', 'Fatigue', 'Sleep', 'Soreness', 'Motivation']) {
-      await widget.getByLabel(label).selectOption('4')
-    }
-    await widget.getByRole('button', { name: 'Save check-in & draft session' }).press('Enter')
-    await expect(session.getByText('Preparing today’s session in SociusFit chat…')).toBeVisible()
-    await expect(heading).toBeHidden()
-    expect(requestText).toContain(`expectedLocalDate ${date}`)
-    expect(requestText).toContain(`expectedCheckInRevision ${checkInRevision}`)
-    expect(requestText).toContain('save_today_session_draft')
-    draftReady = true
-    await page.clock.runFor(3_100)
-    await expect(heading).toBeVisible()
-    await expect(session.getByText('3 sets × 5 reps')).toBeVisible()
     await expect(checkIn).toHaveJSProperty('open', false)
-
-    await sessionToggle.tap()
-    await expect(heading).toBeHidden()
-    await expect(checkIn).toHaveJSProperty('open', false)
+    await checkIn.locator('summary').press('Enter')
+    await expect(checkIn.getByText('Stress · 4')).toBeVisible()
     await sessionToggle.press('Enter')
     await expect(heading).toBeVisible()
-    await checkInToggle.tap()
-    await expect(widget.getByLabel('Stress')).toHaveValue('4')
-    await expect(session).toHaveJSProperty('open', true)
+    await expect(session.getByText('3 sets × 5 reps')).toBeVisible()
+    await expect(widget.locator('#schedule-title')).toHaveText('Bench press ladder')
 
     await page.reload()
-    await expect(heading).toBeVisible()
+    await expect(sessionToggle).toBeVisible()
     await expect(checkIn).toHaveJSProperty('open', false)
+    await expect(session).toHaveJSProperty('open', false)
 
     currentDate = '2026-11-24'
     await page.clock.fastForward(12 * 60 * 60 * 1000 + 60_000)
     await expect(widget.locator('#today-date')).toHaveAttribute('datetime', currentDate)
-    await expect(checkIn).toHaveJSProperty('open', true)
-    await expect(widget.getByLabel('Stress')).toHaveValue('')
-    await expect(session).toHaveJSProperty('open', false)
-    await expect(heading).toBeHidden()
+    await expect(checkIn).toBeHidden()
+    await expect(session).toBeHidden()
+    await expect(widget.locator('#check-in-answers')).toBeEmpty()
   })
 })
 
@@ -320,6 +284,42 @@ async function updateComposerInset(page: Page, bottom: number) {
 for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
   test.describe(`SociusFit at ${viewport.width} × ${viewport.height}`, () => {
     test.use({ viewport, isMobile: true, hasTouch: true })
+
+    for (const theme of ['light', 'dark']) {
+      test('reads and refreshes the accepted session in ' + theme, async ({ page }, testInfo) => {
+        let linked = false
+        const widget = await openDashboard(page, request => {
+          if (request.method === 'ui/initialize') return { hostContext: { ...hostContext, theme } }
+          if (!linked || request.params?.name !== 'open_socius_today') return defaultHostResponse(request)
+          const saved = toolResults.open_socius_today
+          return { _meta: { ...saved, today: { ...saved.today, schedule: { ...saved.today.schedule, status: 'completed' },
+            sessions: [{ ...saved.today.sessions[0], status: 'completed' }] } } }
+        })
+        const title = widget.locator('#schedule-title')
+        await expect(title).toHaveText('Bench press ladder')
+        const colors = theme === 'light'
+          ? ['rgb(233, 238, 245)', 'rgb(255, 255, 255)', 'rgb(0, 23, 63)', 'rgb(81, 88, 99)', 'rgb(71, 99, 17)']
+          : ['rgb(22, 25, 29)', 'rgb(34, 37, 42)', 'rgb(230, 236, 245)', 'rgb(170, 178, 191)', 'rgb(213, 245, 152)']
+        await expect(widget.locator('body')).toHaveCSS('background-color', colors[0])
+        await expect(widget.locator('#schedule-card')).toHaveCSS('background-color', colors[1])
+        await expect(title).toHaveCSS('color', colors[2])
+        await expect(widget.locator('#schedule-program')).toHaveCSS('color', colors[3])
+        await expect(widget.locator('#schedule-label')).toHaveCSS('color', colors[4])
+        expect(await overComposer(page, widget.locator('#schedule-next'))).toBe(true)
+        await page.screenshot({ path: testInfo.outputPath('today-' + theme + '-' + viewport.width + '.png') })
+        const details = widget.locator('#accepted-plan-details > summary')
+        expect((await details.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+        await details.press('Enter')
+        await expect(details).toHaveCSS('outline-style', 'solid')
+        await expect(widget.locator('#sessions')).toContainText('155 lb')
+        await details.press('Space')
+        linked = true
+        await widget.locator('#today-refresh').press('Enter')
+        await expect(title).toHaveText('Completed · workout linked')
+        await expect(widget.locator('#schedule-next')).toContainText('monthly training review')
+        expect(await widget.locator('#dashboard-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      })
+    }
 
     test('keeps all three view buttons in one row inside mobile safe areas', async ({ page }) => {
       const widget = await openDashboard(page, request => request.method === 'ui/initialize'

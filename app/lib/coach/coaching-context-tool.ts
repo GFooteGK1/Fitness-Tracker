@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject, parseCoachingContextRequest } from './coaching-context'
-import { projectCoachingContextRead, readCoachingContext, readSessionDraftCoachingContext } from './coaching-context-server'
+import { projectCoachingContextRead, readCoachingContext, readSessionDraftCoachingContext, readTodayContext } from './coaching-context-server'
 
 /** Unwired tool adapter. An MCP host must supply request-local, cryptographically
  * verified authorization and an owner-scoped database client; tool input supplies neither.
@@ -94,6 +94,10 @@ export function createOwnedCoachingContextReader(authorize: AuthorizeContextRequ
 
 export function createOwnedSessionDraftContextReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
   return createOwnedContextReader(authorize, policy, readSessionDraftCoachingContext)
+}
+
+export function createOwnedTodayContextReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
+  return createOwnedContextReader(authorize, policy, readTodayContext)
 }
 
 export function createCoachingContextTool(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { formatUTCAsLocalDateWithOffset, isValidTimezoneOffset } from '../timezone-utils'
-import { CoachingContextError, contextObject } from './coaching-context'
-import type { readCoachingContext } from './coaching-context-server'
+import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject, type ContextRow } from './coaching-context'
+import type { readTodayContext } from './coaching-context-server'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 import type { readDailySessionDraft } from './daily-session-draft'
 import {
@@ -37,18 +37,19 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v19.html',
   'ui://socius/today-v20.html',
   'ui://socius/today-v21.html',
+  'ui://socius/today-v22.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT uses the URI as a cache key. Keep it for compatible updates so cached tools work after rollback.
-  uri: 'ui://socius/today-v22.html',
+  // ChatGPT caches by URI. v23 replaces the v22 entry form with the schedule reader.
+  uri: 'ui://socius/today-v23.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
 
 const todayIcons = [
-  { theme: 'light', stroke: '#216b55' },
-  { theme: 'dark', stroke: '#84dbc2' },
+  { theme: 'light', stroke: '#476311' },
+  { theme: 'dark', stroke: '#D5F598' },
 ].map(({ theme, stroke }) => {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none"
     stroke="${stroke}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -62,7 +63,7 @@ const todayIcons = [
 export const sociusTodayTool = {
   name: 'open_socius_today',
   title: 'SociusFit',
-  description: 'Open the private SociusFit Today dashboard for the saved check-in, training session draft and recovery.',
+  description: 'Open the private SociusFit Today dashboard for today’s accepted schedule, saved check-in, session draft and recovery.',
   icons: todayIcons,
   inputSchema: {
     type: 'object',
@@ -83,7 +84,7 @@ export const sociusTodayTool = {
 export const saveSociusTodayCheckInTool = {
   name: 'save_socius_today_check_in',
   title: 'Save Today check-in',
-  description: 'Save the athlete’s explicit check-in for their local date. Each of the five ratings is from 1 (worst) to 5 (best). Cached Today widgets may send the previous relative answers.',
+  description: 'Save or replace today’s check-in only at the athlete’s explicit request. Ask for all five ratings from 1 (worst) to 5 (best), so 5 means very low stress, fatigue and soreness. Never infer ratings. Confirm the local date and UTC offset (minutes west positive) if unknown. Relative answers are for cached widgets only. If uncertain, read back before retrying.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -95,7 +96,7 @@ export const saveSociusTodayCheckInTool = {
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-  _meta: { ui: { visibility: ['app'] } },
+  _meta: { ui: { visibility: ['app', 'model'] } },
 } as const
 
 function validOffset(value: unknown): value is number {
@@ -120,9 +121,9 @@ export function createSaveSociusTodayCheckInTool(authorize: AuthorizeContextRequ
       const date = formatUTCAsLocalDateWithOffset(new Date().toISOString(), input.tzOffset)
       if (input.date !== date) throw new CoachingContextError(409, 'The local date changed. Reopen Today and try again.')
       const saved = await saveDailyCheckIn(db, principal.subject, date, checkIn).catch(() => {
-        throw new CoachingContextError(503, 'Could not confirm the check-in save')
+        throw new CoachingContextError(503, 'Could not confirm the check-in save. Read the saved answers in Today before retrying.')
       })
-      return { content: [{ type: 'text' as const, text: 'Today check-in saved.' }], _meta: { savedCheckIn: { date, ...saved } } }
+      return { content: [{ type: 'text' as const, text: `Check-in saved for ${date}.` }], _meta: { savedCheckIn: { date, ...saved } } }
     },
   }
 }
@@ -137,7 +138,7 @@ export const sociusTodayResourceContents = {
   },
 }
 
-type CoachingContext = Awaited<ReturnType<typeof readCoachingContext>>
+type CoachingContext = Awaited<ReturnType<typeof readTodayContext>>
 type WorkoutToday = Awaited<ReturnType<ReturnType<typeof createWorkoutTodayReader>>>
 type WorkoutRecovery = Awaited<ReturnType<ReturnType<typeof createOwnedWorkoutRecoveryReader>>>
 type ReadSessionDraft = (date: string, revision?: string) => ReturnType<typeof readDailySessionDraft>
@@ -198,22 +199,62 @@ function projectWorkoutRecommendation(workout: WorkoutToday) {
     status: 'recommended' as const, source: 'saved_recommendation' as const, reviewBeforeTraining: true } : workoutRecommendation
 }
 
+/** A dated slot establishes a scheduled session. Only a certified full week can establish rest. */
+export function projectTodaySchedule({ acceptedProgramming, localDate, gaps, completedWorkoutIds }:
+  Pick<CoachingContext, 'acceptedProgramming' | 'localDate' | 'gaps' | 'completedWorkoutIds'>) {
+  const none = { status: 'none' } as const
+  const unavailable = { status: 'unavailable' } as const
+  if (!acceptedProgramming) return gaps.includes('accepted_plan_missing') ? none : unavailable
+  const { plan, todaySessions, scheduleWindow } = acceptedProgramming
+  const program: ContextRow = acceptedProgramming.program
+  if (!plan) return unavailable
+  const { window_start: start, window_end: end }: ContextRow = plan
+  if (typeof start === 'string' && typeof end === 'string' && (localDate < start || localDate > end)) {
+    return todaySessions.length || start > end ? unavailable : none
+  }
+  const programTitle = typeof program.title === 'string' ? program.title.trim().slice(0, 100) : ''
+  if (!todaySessions.length) {
+    if (scheduleWindow && localDate >= scheduleWindow.startsOn && localDate <= scheduleWindow.endsOn) {
+      return { status: 'rest', programTitle } as const
+    }
+    if (typeof program.end_date === 'string' && program.end_date < localDate
+      || typeof program.start_date === 'string' && program.start_date > localDate) return none
+    return unavailable
+  }
+  if (todaySessions.length > 6 || todaySessions.some(row => row.scheduled_date !== localDate)) return unavailable
+  const completed = todaySessions.filter(row => row.status === 'completed')
+  const links = completed.map(row => row.completed_workout_id)
+  if (new Set(links).size !== completed.length
+    || links.some(id => typeof id !== 'string' || !completedWorkoutIds.includes(id))) {
+    return { status: 'unverified', programTitle } as const
+  }
+  const status = todaySessions.some(row => row.status === 'planned') ? 'planned' : completed.length ? 'completed' : 'skipped'
+  return { status, programTitle } as const
+}
+
 function projectToday(context: CoachingContext, workout: WorkoutToday, pairedRecovery: WorkoutRecovery) {
   const { lastWorkout, workoutEvidence } = workout
   // Match foreground comparisons to the displayed revision without exposing its workout ID.
   const workoutRecoveryKey = workoutEvidence && workoutEvidence.revision !== null
     ? createHash('sha256').update(`${workoutEvidence.workoutId}:${workoutEvidence.revision}`).digest('base64url')
     : null
-  const workoutRecommendation = projectWorkoutRecommendation(workout)
-  const sessions = workoutRecommendation.sessions
+  const schedule = projectTodaySchedule(context)
+  const review = projectWorkoutRecommendation(workout)
+  const sessions = schedule.status === 'unverified'
+    ? review.sessions.map(row => row.status === 'completed' ? { ...row, status: 'unverified' as const } : row)
+    : ['planned', 'completed', 'skipped'].includes(schedule.status) ? review.sessions : []
+  const workoutRecommendation = !review.reviewBeforeTraining && ['unverified', 'unavailable'].includes(schedule.status)
+    ? { ...review, status: 'unavailable' as const, title: 'Schedule or completion unavailable', sessions }
+    : { ...review, sessions }
   return {
     date: context.localDate,
     readAt: context.readCompletedAt,
+    schedule,
     workoutRecommendation,
     lastWorkout,
     workoutRecoveryKey,
     // Keep the prior payload keys usable while the host refreshes the installed resource.
-    sessionStatus: sessions.length ? 'scheduled' : context.acceptedProgramming ? 'none' : 'unavailable',
+    sessionStatus: schedule.status === 'unavailable' ? 'unavailable' : sessions.length ? 'scheduled' : 'none',
     sessions,
     recentStatus: lastWorkout.status,
     recentWork: lastWorkout.movements.map(record => ({ ...record, date: lastWorkout.date })),
@@ -301,7 +342,7 @@ export function createSociusTodayTool(
       const checkIn = assessment.status === 'saved' ? { status: 'saved' as const,
         checkIn: assessment.scale === '1-to-5' ? toLegacyDailyCheckIn(assessment.checkIn) : assessment.checkIn,
       } : assessment
-      return { content, _meta: {
+      const result = { content, _meta: {
         today: {
           ...today,
           assessment,
@@ -314,6 +355,10 @@ export function createSociusTodayTool(
         ...(options.checkInEnabled ? { checkInEnabled: true } : {}),
         ...(options.sessionDraftSavingEnabled ? { sessionDraftSavingEnabled: true } : {}),
       } }
+      if (JSON.stringify(result).length > COACHING_CONTEXT_MAX_CHARACTERS) {
+        throw new CoachingContextError(503, 'Today exceeds the bounded response budget')
+      }
+      return result
     },
   }
 }

@@ -19,7 +19,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v22.html'
+const resourceUri = 'ui://socius/today-v23.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -27,7 +27,7 @@ const legacyResourceUris = [
   'ui://socius/today-v12.html', 'ui://socius/today-v13.html', 'ui://socius/today-v14.html',
   'ui://socius/today-v15.html', 'ui://socius/today-v16.html',
   'ui://socius/today-v17.html', 'ui://socius/today-v18.html', 'ui://socius/today-v19.html',
-  'ui://socius/today-v20.html', 'ui://socius/today-v21.html',
+  'ui://socius/today-v20.html', 'ui://socius/today-v21.html', 'ui://socius/today-v22.html',
 ]
 const legacyActivityUri = 'ui://socius/activity.html'
 const activityUri = 'ui://socius/activity-v2.html'
@@ -229,6 +229,8 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
         _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } },
       }])
       expect(resource.contents[0]).not.toHaveProperty('_meta.ui.permissions')
+      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="schedule-card"') })
+      expect(resource.contents[0]).toMatchObject({ text: expect.not.stringContaining('id="check-in-form"') })
       expect(JSON.stringify(resource)).not.toContain(title)
       expect(JSON.stringify(resource)).not.toContain(owner)
       for (const uri of legacyResourceUris) {
@@ -557,6 +559,52 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     } finally { await client.close() }
   })
 
+  it('keeps the current schedule usable when unrelated coaching data exceeds the chat budget', async () => {
+    vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+    const { client } = await connect(owner, rows => {
+      rows.user_profiles[0].fitness_goals = 'private'.repeat(20_000)
+    })
+    try {
+      const chat = await client.callTool({ name: 'get_coaching_context', arguments: { tzOffset: 360, days: 7 } })
+      expect(chat.isError).toBe(true)
+      expect(JSON.stringify(chat.content)).toContain('exceeds the bounded response budget')
+      const dashboard = await client.callTool(today({ tzOffset: 360 }))
+      expect(dashboard._meta?.today).toMatchObject({
+        schedule: { status: 'planned', programTitle: 'Saved program' }, sessions: [{ title }],
+      })
+      expect(JSON.stringify(dashboard)).not.toContain('privateprivate')
+    } finally { await client.close() }
+  })
+
+  it.each(['historical', 'missing', 'dangling', 'unavailable', 'completed', 'wrong link', 'unfinished'] as const)(
+    'shows the verified schedule for %s evidence', async scenario => {
+      vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+      const { client, writes } = await connect(owner, rows => {
+        if (scenario === 'historical') {
+          Object.assign(rows.training_plan_versions[0], { window_start: '2026-09-14', window_end: '2026-09-20' })
+          Object.assign(rows.prescribed_sessions[0], { scheduled_date: '2026-09-16', prescription: { title: 'September only' } })
+        } else if (scenario === 'missing') rows.training_programs = []
+        else if (scenario === 'dangling') rows.training_plan_versions = []
+        else if (scenario !== 'unavailable') {
+          Object.assign(rows.prescribed_sessions[0], {
+            status: 'completed', completed_workout_id: scenario === 'wrong link' ? 'unknown' : rows.workouts[0].id,
+          })
+          if (scenario === 'unfinished') rows.workouts[0].execution_status = 'in_progress'
+        }
+      }, undefined, scenario === 'unavailable' ? { failTable: 'prescribed_sessions' } : undefined)
+      try {
+        const result = await client.callTool(today({ tzOffset: 360 }))
+        const status = scenario === 'historical' || scenario === 'missing' ? 'none'
+          : scenario === 'dangling' ? 'unavailable'
+          : scenario === 'wrong link' || scenario === 'unfinished' ? 'unverified' : scenario
+        expect(result._meta?.today).toMatchObject({ schedule: { status } })
+        if (status === 'unverified') expect(result._meta?.today).toMatchObject({ sessions: [{ status: 'unverified' }] })
+        expect(JSON.stringify(result)).not.toMatch(/September only|owner-saved-workout/)
+        expect(writes).not.toHaveBeenCalled()
+      } finally { await client.close() }
+    },
+  )
+
   it('loads an unscheduled day without turning it into a second recommendation path', async () => {
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
     const { client, writes } = await connect(owner, rows => {
@@ -566,7 +614,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     })
     try {
       const result = await client.callTool(today({ tzOffset: 360 }))
-      expect(result._meta?.today).toMatchObject({ sessions: [], recovery: { status: 'disconnected' } })
+      expect(result._meta?.today).toMatchObject({ schedule: { status: 'unavailable' }, sessions: [], recovery: { status: 'disconnected' } })
       expect(result._meta?.today).not.toHaveProperty('assessmentGuidance')
       expect(writes).not.toHaveBeenCalled()
     } finally { await client.close() }
@@ -584,7 +632,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       const { tools } = await client.listTools()
       expect(tools).toContainEqual(expect.objectContaining({
         name: saveName, annotations: expect.objectContaining({ readOnlyHint: false }),
-        _meta: expect.objectContaining({ ui: expect.objectContaining({ visibility: ['app'] }) }),
+        _meta: expect.objectContaining({ ui: expect.objectContaining({ visibility: ['app', 'model'] }) }),
       }))
       const initial = await client.callTool(today({ tzOffset: 360 }))
       expect(initial._meta).toMatchObject({ checkInEnabled: true, today: {
@@ -594,6 +642,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
 
       const saved = await client.callTool(saveCall())
       expect(saved.isError).not.toBe(true)
+      expect(saved.content).toEqual([{ type: 'text', text: 'Check-in saved for 2026-10-18.' }])
       expect(saved._meta?.savedCheckIn).toEqual({ date: localDate, checkIn: answers })
       expect(saved.structuredContent).toBeUndefined()
       expect(JSON.stringify(saved.content)).not.toMatch(/soreness|motivation|10000000-0000/)
@@ -754,6 +803,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       const result = await client.callTool(saveCall())
       expect(result.isError).toBe(true)
       expect(result._meta?.savedCheckIn).toBeUndefined()
+      expect(JSON.stringify(result.content)).toContain('Read the saved answers in Today before retrying.')
       expect(JSON.stringify(result.content)).not.toContain('private check-in storage detail')
       const reread = await client.callTool(today({ tzOffset: 360 }))
       expect(reread._meta?.today).toMatchObject({ assessment: failure === 'database'

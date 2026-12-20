@@ -8,7 +8,7 @@ const reported = { origin: 'athlete_reported', reviewState: 'athlete_confirmed' 
 const estimated = { origin: 'model_estimated', reviewState: 'athlete_confirmed' }
 const row = (id: string, workout_date: string, blocks: unknown, fields: Record<string, unknown> = {}): HistoryWorkoutRow =>
   ({ id, user_id: owner, workout_date, blocks, created_at: '2026-11-30T13:00:00Z', rpe: 10,
-    capture_revision: 2, capture_provenance: { schemaVersion: 1, fields: { blocks: reported, quantities: reported, ...fields } } })
+    capture_revision: 2, capture_provenance: { schemaVersion: 1, occurrence: reported, fields: { blocks: reported, quantities: reported, ...fields } } })
 const legacy = (name: string, sets: unknown, reps: unknown, title = 'Main work') => ({ block_type: 'STRENGTH', title,
   movements: [{ name, sets, reps }] })
 const segmented = (name: string, performed: unknown, title = 'Strength') => ({ block_type: 'STRENGTH', title,
@@ -19,6 +19,65 @@ const month = (workouts: HistoryWorkoutRow[], observed = '2026-11-30', today?: s
   buildMonthlyTrainingExposure(source(workouts), '2026-11-01', '2026-11-30', observed, today)
 
 describe('monthly training exposure', () => {
+  it('distinguishes a confirmed scalar log from unreviewed imported set quantities on an active Sunday', () => {
+    const imported = { origin: 'imported_unverified', reviewState: 'unreviewed' }
+    const performed = { sets: [2, 2, 3, 3, 3].map(reps => ({ reps })) }
+    const fixtures = [
+      row('qwik', '2026-12-14', [segmented('Bench press', performed)], { quantities: imported }),
+      row('scalar', '2026-12-18', [segmented('Bench press', { reps: 5 })]),
+    ]
+    const report = buildMonthlyTrainingExposure(source(fixtures), '2026-12-01', '2026-12-31', '2026-12-20', '2026-12-20')
+    expect(report).toMatchObject({
+      status: 'partial', counted: null,
+      coverage: { totalWorkouts: 2, partialWeeks: [
+        { observedStartsOn: '2026-12-01', observedEndsOn: '2026-12-06' },
+        { observedStartsOn: '2026-12-14', observedEndsOn: '2026-12-20' },
+      ], notCounted: [
+        { date: '2026-12-14', status: 'logged, not counted yet', reason: expect.stringMatching(/imported.*review/i) },
+        { date: '2026-12-18', status: 'logged, not counted yet', reason: expect.stringMatching(/set count.*working/i) },
+      ] },
+    })
+    expect(report.muscles).toEqual([])
+  })
+
+  it.each(['blocks', 'blocks[0]', 'blocks[0].segments', 'blocks[0].segments[0]', 'blocks[0].segments[0].events',
+    'blocks[0].segments[0].events[0]', 'quantities', 'blocks[0].segments[0].events[0].performed',
+    'blocks[0].segments[0].events[0].performed.sets', 'blocks[0].segments[0].events[0].performed.sets[0]'])(
+    'never promotes an unreviewed import at %s by confirming the encounter', key => {
+      const replay = row('import', '2026-11-04', [segmented('Bench press',
+        { sets: [{ sets: 4, reps: 5 }] }, 'Working sets')],
+      { [key]: { origin: 'imported_unverified', reviewState: 'unreviewed' } })
+      expect(month([replay])).toMatchObject({ status: 'partial', counted: null,
+        coverage: { notCounted: [{ date: '2026-11-04', reason: expect.stringMatching(/imported.*review/i) }] } })
+    })
+
+  it.each(['blocks.blocks', 'blocks.blocks[0].movements'])('checks the legacy parent collection %s', key => {
+    const replay = row('legacy', '2026-11-04', { blocks: [legacy('Bench press', 4, 5)] },
+      { [key]: { origin: 'imported_unverified', reviewState: 'unreviewed' } })
+    expect(month([replay])).toMatchObject({ status: 'partial', counted: null })
+  })
+
+  it('still counts the confirmed sibling of an imported set group', () => {
+    const replay = row('mixed', '2026-11-04', [segmented('Bench press',
+      { set_details: [{ sets: 4, reps: 5 }, { sets: 2, reps: 3 }] }, 'Working sets')], {
+      'blocks[0].segments[0].events[0].performed.set_details[0]': { origin: 'imported_unverified', reviewState: 'unreviewed' },
+    })
+    expect(month([replay])).toMatchObject({ status: 'partial', counted: { physicalSets: 2, recordedRepetitions: 6 } })
+  })
+
+  it('counts a ladder once in a mixed week without treating ladder effort as set effort', () => {
+    const report = month([row('ladder', '2026-11-04', [
+      segmented('Bench', { sets: 1, reps: 8 }, 'Warm-up'),
+      segmented('Bench', { sets: 5, set_details: [3, 4, 5, 6, 7].map(reps => ({ reps })), rpe: 8 }, 'Working sets'),
+      segmented('Bench', { reps: 3 }),
+    ])], '2026-11-08', '2026-11-08')
+    expect(report.counted).toMatchObject({ physicalSets: 5, recordedRepetitions: 25, setsWithUnknownEffort: 5 })
+    expect(report.coverage.notCounted).toHaveLength(1)
+    const chest = report.muscles.find(m => m.muscle === 'chest')!
+    expect(chest.weeks[1]).toMatchObject({ physicalSets: 5, recordedRepetitions: 25, fractionalSets: 5,
+      setsWithUnknownEffort: 5, status: 'partial_week', referenceFractionalSets: null })
+  })
+
   it('does not award working-set credit for unknown or estimated side counts', () => {
     for (const legs of [undefined, 2]) {
       const fields = legs ? { 'blocks[0].movements[0].legs': estimated } : {}

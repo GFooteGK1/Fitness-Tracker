@@ -42,7 +42,7 @@ const ATTRIBUTION: Readonly<Record<string, MuscleWeights>> = {
 const LOG_ALIASES: Readonly<Record<string, MuscleWeights>> = {
   'trap bar deadlift': { glutes: 1, quadriceps: 0.5, hamstrings: 0.5 },
   'trap bar dl': { glutes: 1, quadriceps: 0.5, hamstrings: 0.5 },
-  'bench press': press, 'dumbbell bench press': press,
+  'bench': press, 'bench press': press, 'dumbbell bench press': press,
   'calf raise': calf, 'seated calf raise': calf, 'standing calf raise': calf,
   'biceps curl': { biceps: 1 }, 'barbell curl': { biceps: 1 }, 'dumbbell curl': { biceps: 1 },
   'barbell shrug': { trapezius: 1 }, 'dumbbell shrug': { trapezius: 1 },
@@ -121,15 +121,23 @@ function reportWeeks(startDate: string, observedThroughDate: string, today?: str
   return weeks
 }
 
-interface Amounts {
+interface PhysicalAmounts {
   physicalSets: number
   recordedRepetitions: number
   setsWithUnknownRepetitions: number
-  fractionalSets: number
   setsWithUnknownEffort: number
 }
-const emptyAmounts = (): Amounts => ({ physicalSets: 0, recordedRepetitions: 0, setsWithUnknownRepetitions: 0,
-  fractionalSets: 0, setsWithUnknownEffort: 0 })
+interface Amounts extends PhysicalAmounts { fractionalSets: number }
+const emptyCounts = (): PhysicalAmounts => ({ physicalSets: 0, recordedRepetitions: 0, setsWithUnknownRepetitions: 0,
+  setsWithUnknownEffort: 0 })
+const emptyAmounts = (): Amounts => ({ ...emptyCounts(), fractionalSets: 0 })
+
+function addCounts(value: PhysicalAmounts, count: number, reps: number | null, effortRecorded: boolean) {
+  value.physicalSets += count
+  if (reps !== null) value.recordedRepetitions += reps
+  else value.setsWithUnknownRepetitions += count
+  value.setsWithUnknownEffort += effortRecorded ? 0 : count
+}
 
 interface ExposureSource {
   userId: string
@@ -148,6 +156,9 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
   const weeks = reportWeeks(startDate, observedThroughDate, today)
   const observedDays = weeks.reduce((sum, week) => sum + week.observedDays, 0)
   const amounts = weeks.map(() => new Map<Muscle, Amounts>())
+  const counted = emptyCounts()
+  // One explanation per date and reason. Do not expose raw workout text or set identifiers.
+  const notCounted = new Map<string, { date: string; status: string; reason: string }>()
   const gaps = weeks.map(() => false)
   const exclusions: Record<string, number> = {}
   const omit = (reason: string, week: number, evidenceGap = true) => {
@@ -172,15 +183,31 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
     const root = Array.isArray(row.blocks) ? 'blocks' : 'blocks.blocks'
     const origin = (path: string, fallback = 'blocks') => historyFieldProvenance(row.capture_provenance, path, fallback).origin
     const uncertain = (value: string) => value === 'model_estimated' || value === 'copied_template' || value === 'imported_unverified'
+    const explain = (code: string, reason: string) => {
+      omit(code, week)
+      const date = row.workout_date
+      notCounted.set(date + reason, { date, status: 'logged, not counted yet', reason })
+    }
+    const excludeUncertain = (source: string) => explain('uncertain_quantity_provenance',
+      source === 'imported_unverified' ? 'Imported quantities need review. Confirming the workout alone does not verify its sets or reps.'
+        : 'Estimated or copied quantities cannot establish performed sets.')
+    // The provenance reader checks exact paths. Visit each collection and its
+    // item before descending so a confirmed child cannot upgrade its parent.
+    const skipUncertain = (...paths: string[]) => {
+      for (const path of paths) {
+        const source = origin(path, path)
+        if (uncertain(source)) { excludeUncertain(source); return true }
+      }
+      return false
+    }
 
     const add = (weights: MuscleWeights, count: number, reps: number | null, working: boolean, sideFactor: number, effortRecorded: boolean) => {
+      // Count the performed work once, before attributing it to multiple muscles.
+      addCounts(counted, count, reps, effortRecorded)
       for (const [muscle, weight] of Object.entries(weights) as [Muscle, number][]) {
         const value = amounts[week].get(muscle) ?? emptyAmounts()
-        value.physicalSets += count
-        if (reps !== null) value.recordedRepetitions += reps
-        else value.setsWithUnknownRepetitions += count
+        addCounts(value, count, reps, effortRecorded)
         value.fractionalSets += (working ? weight * count * sideFactor : 0)
-        value.setsWithUnknownEffort += effortRecorded ? 0 : count
         amounts[week].set(muscle, value)
       }
     }
@@ -189,9 +216,7 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
       if (!object(entry)) { omit('unsupported_workout_entry', week); return }
       if (entry.completed === false || entry.workStatus === 'unsure') { omit('not_confirmed_performed', week); return }
       if (phaseTexts(entry).some(text => PREPARATION.test(text))) { omit('preparation', week, false); return }
-      if (uncertain(origin(path))) { omit('uncertain_quantity_provenance', week); return }
-      const weights = movementWeights(entry)
-      if (!weights) { omit('unmapped_resistance_movement', week); return }
+      if (skipUncertain(path)) return
       const working = [block.role, entry.role].some(role => typeof role === 'string' && WORK_ROLE.test(role))
         || [...phaseTexts(block), ...phaseTexts(entry)].some(text => WORK_TITLE.test(text))
       const value = shape === 'segmented' ? entry.performed : entry
@@ -199,23 +224,31 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
       const fieldPath = shape === 'segmented' ? `${path}.performed` : path
       const details = readSets(value)
       if (details.status === 'ambiguous') { omit('ambiguous_set_details', week); return }
+      if (skipUncertain('quantities', fieldPath)) return
+      if (details.status === 'detailed' && skipUncertain(`${fieldPath}.${details.key}`)) return
+      const weights = movementWeights(entry)
+      if (!weights) return explain('unmapped_resistance_movement', 'The movement has no verified muscle mapping.')
       // Prefer explicit details, but a conflicting summary makes the dose uncertain.
       const countMismatch = details.status === 'detailed' && typeof value.sets === 'number'
         && value.sets !== details.items.reduce((sum, item) =>
           sum + (object(item) && positive(item.sets, 1000) ? item.sets : 1), 0)
-      if (countMismatch) omit('set_count_mismatch', week)
+      if (countMismatch) explain('set_count_mismatch',
+        'The set count conflicts with the detailed log. Only the details contribute to physical volume.')
       const readAmount = (set: RecordValue, setPath: string, detailed: boolean) => {
         if (set.completed === false || set.workStatus === 'unsure') { omit('not_confirmed_performed', week); return }
         if (phaseTexts(set).some(text => PREPARATION.test(text))) { omit('preparation', week, false); return }
+        if (detailed && skipUncertain(setPath)) return
         const count = positive(set.sets, 1000) ? set.sets : detailed && set.sets == null ? 1 : null
-        if (!count) { omit('explicit_set_count_missing', week); return }
-        const countPath = detailed && set.sets == null ? setPath : `${setPath}.sets`
-        if (uncertain(origin(countPath, 'quantities'))) { omit('uncertain_quantity_provenance', week); return }
+        if (!count) return explain('explicit_set_count_missing',
+          working ? 'Set count is missing.' : 'Set count is missing. Identify the working sets separately from warm-ups.')
+        if (set.sets != null && skipUncertain(`${setPath}.sets`)) return
         const side = object(set.unilateralConvention) ? set.unilateralConvention.side : null
         const singleSide = side === 'left' || side === 'right'
         const perSide = set.unilateralConvention === 'per_side' || set.unilateralConvention === true || set.perSide === true
         const perLeg = positive(set.reps_per_leg) ? set.reps_per_leg : null
         const repsKey = perLeg === null ? 'reps' : 'reps_per_leg'
+        const repSource = origin(`${setPath}.${repsKey}`, 'quantities')
+        if (repSource === 'imported_unverified') return excludeUncertain(repSource)
         const recordedReps = perLeg ?? (positive(set.reps) ? set.reps : null)
         if (perLeg === null && set.reps === 0) { omit('no_performed_repetitions', week, false); return }
         const effort = recordedEffort(set, key => !uncertain(origin(`${setPath}.${key}`, 'quantities')))
@@ -229,14 +262,16 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
         }
         const legs = (set.legs === 1 || set.legs === 2) && !uncertain(origin(`${setPath}.legs`, 'quantities')) ? set.legs : null
         const multiplier = perLeg !== null || perSide ? legs : 1
-        if (recordedReps === null || multiplier === null || uncertain(origin(`${setPath}.${repsKey}`, 'quantities'))) {
-          omit('exact_repetitions_unknown', week)
+        if (recordedReps === null || multiplier === null || uncertain(repSource)) {
+          explain('exact_repetitions_unknown', 'Physical sets are included. Reps need a verified count and side convention.')
           add(weights, count, null, false, 1, effort.recorded)
           return
         }
         add(weights, count, count * recordedReps * multiplier, isWorking && !countMismatch,
           singleSide || legs === 1 ? 0.5 : 1, effort.recorded)
-        if (!isWorking) omit(effort.recorded ? 'low_recorded_set_effort' : 'working_role_or_effort_unknown', week, !effort.recorded)
+        if (!effort.recorded && !isWorking) explain('working_role_or_effort_unknown',
+          'Physical sets and reps are included. Working-set credit needs a working label or set effort.')
+        else if (!isWorking) omit('low_recorded_set_effort', week, false)
       }
       if (details.status === 'detailed') {
         for (const [index, set] of details.items.entries()) {
@@ -260,12 +295,15 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
       // Mixed conditioning sets are outside this benchmark. Round counts are
       // never interpreted as resistance sets or multiplied into explicit sets.
       if (blockType !== 'STRENGTH') { omit('outside_resistance_scope', week, false); continue }
+      if (skipUncertain('blocks', root, blockPath, `${blockPath}.${representation}`)) continue
       if (representation === 'segments') {
         const segments = block.segments as unknown[]
         for (const [segmentIndex, segment] of segments.entries()) {
           if (!object(segment) || !Array.isArray(segment.events)) { omit('unsupported_segment', week); continue }
+          const segmentPath = `${blockPath}.segments[${segmentIndex}]`
+          if (skipUncertain(segmentPath, `${segmentPath}.events`)) continue
           for (const [eventIndex, entry] of segment.events.entries()) readEntry(block, entry,
-            `${blockPath}.segments[${segmentIndex}].events[${eventIndex}]`, 'segmented')
+            `${segmentPath}.events[${eventIndex}]`, 'segmented')
         }
       } else {
         const entries = block[representation] as unknown[]
@@ -277,7 +315,7 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
 
   const isBenchmarkMuscle = (muscle: Muscle) => REFERENCE_MUSCLES.some(measured => measured === muscle)
   const logged = new Set(amounts.flatMap(week => [...week.keys()]))
-  const measuredMuscles = source.available && (retrievalComplete || resolved.workouts.length > 0)
+  const measuredMuscles = source.available && (logged.size > 0 || (retrievalComplete && !gaps.some(Boolean)))
     ? [...new Set<Muscle>([...REFERENCE_MUSCLES, ...logged])] : []
   const muscles = measuredMuscles.map(muscle => {
     const totals = emptyAmounts()
@@ -301,11 +339,13 @@ export function buildMonthlyTrainingExposure(source: ExposureSource, startDate: 
   const status = !source.available ? 'unavailable' : !retrievalComplete || gaps.some(Boolean) ? 'partial'
     : source.workouts.length ? logged.size ? 'available' : 'no_qualifying_records' : 'no_records'
   return { status, startDate, endDate, observedThroughDate, observedDays,
+    counted: counted.physicalSets ? counted : null,
     coverage: { totalWorkouts: source.count, returnedWorkouts: source.workouts.length, retrievalComplete,
-      loggingCoverage: 'unknown', exclusions },
+      loggingCoverage: 'unknown', exclusions, notCounted: [...notCounted.values()],
+      partialWeeks: weeks.filter(week => !week.completeWeek).map(({ observedStartsOn, observedEndsOn }) => ({ observedStartsOn, observedEndsOn })) },
     benchmark: { purpose: 'low_volume_hypertrophy_reference', weeklyFractionalSets: WEEKLY_REFERENCE,
       measuredMuscles: REFERENCE_MUSCLES, movementCatalogVersion: MOVEMENT_CATALOG_VERSION,
-      mappingVersion: 'monthly-resistance-exposure-1', source: 'https://doi.org/10.1007/s40279-025-02344-w',
+      mappingVersion: 'monthly-resistance-exposure-2', source: 'https://doi.org/10.1007/s40279-025-02344-w',
       monthlyComparison: 'prorated_description_only', directWeight: 1, indirectWeight: 0.5,
       workingSetEvidence: { maxRepetitionsInReserve: 3, minReportedSetRpe: 7, unknownEffort: 'requires_explicit_working_role_or_label' },
       limitations: ['The pooled reference is population-level, with no muscle-specific maintenance or growth threshold.',
