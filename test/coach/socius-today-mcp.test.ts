@@ -43,6 +43,7 @@ const answers = { stress: 2, fatigue: 4, sleep: 5, soreness: 1, motivation: 5 }
 const shadows = { stress: 'higher', fatigue: 'lower', sleep: 'better', soreness: 'higher', motivation: 'higher' }
 const storedRatings = { ...shadows, stress_rating: 2, fatigue_rating: 4, sleep_rating: 5, soreness_rating: 1, motivation_rating: 5 }
 const localDate = '2026-10-18'
+const startName = 'start_socius_morning_check_in'
 const saveName = 'save_socius_today_check_in'
 const saveArguments = { date: localDate, tzOffset: 360, checkIn: answers }
 const saveCall = (overrides: Record<string, unknown> = {}) => ({ name: saveName, arguments: { ...saveArguments, ...overrides } })
@@ -222,6 +223,9 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
         }),
       })]))
       expect(tools.every(tool => tool.annotations?.readOnlyHint === true)).toBe(true)
+      expect(tools.map(tool => tool.name)).not.toContain(startName)
+      expect(client.getInstructions()).not.toContain(startName)
+      await expect(client.callTool({ name: startName, arguments: {} })).rejects.toMatchObject({ code: -32602 })
       expect(await client.listResources()).toMatchObject({ resources: [
         { uri: resourceUri, mimeType: 'text/html;profile=mcp-app' },
         { uri: draftUri, mimeType: 'text/html;profile=mcp-app' },
@@ -672,6 +676,40 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     } finally { await client.close() }
   })
 
+  it('offers the morning check-in to chat before it has any ratings, without reading or saving data', async () => {
+    vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+    vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
+    const checkIns = checkInStorage()
+    const { client, db, writes } = await connect(owner, undefined, checkIns)
+    try {
+      const { tools } = await client.listTools()
+      expect(tools.find(tool => tool.name === startName)).toMatchObject({
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        annotations: { readOnlyHint: true, destructiveHint: false },
+        _meta: { ui: { resourceUri, visibility: ['model'] } },
+      })
+      expect(tools.find(tool => tool.name === today({}).name)?._meta?.ui).toMatchObject({ visibility: ['app'] })
+      expect(client.getInstructions()).toContain('call ' + startName + ' with no arguments')
+      const result = await client.callTool({ name: startName, arguments: {} })
+      expect(result.isError).not.toBe(true)
+      expect(result.structuredContent).toEqual({
+        fields: ['stress', 'fatigue', 'sleep', 'soreness', 'motivation'],
+        scale: expect.stringContaining('1 (worst) to 5 (best)'),
+        saved: false,
+      })
+      expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('very low stress, fatigue and soreness') }])
+      const resource = await client.readResource({ uri: resourceUri })
+      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="check-in-form"') })
+      for (const args of [{ checkIn: answers }, { tzOffset: 360 }, { user_id: other }]) {
+        const rejected = await client.callTool({ name: startName, arguments: args })
+        expect(rejected.isError).toBe(true)
+      }
+      expect(db.from).not.toHaveBeenCalled()
+      expect(checkIns.upsert).not.toHaveBeenCalled()
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
   it('keeps the same local-day answers across Today, a fresh chat, and a same-day correction', async () => {
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
     vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
@@ -761,6 +799,8 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     try {
       const { tools } = await client.listTools()
       expect(tools.map(tool => tool.name)).toContain('create_meal')
+      expect(tools.map(tool => tool.name)).not.toContain(startName)
+      await expect(client.callTool({ name: startName, arguments: {} })).rejects.toMatchObject({ code: -32602 })
       expect(tools.map(tool => tool.name)).not.toContain(saveName)
       await expect(client.callTool(saveCall())).rejects.toMatchObject({ code: -32602 })
       const context = await client.callTool({ name: 'get_coaching_context', arguments: { tzOffset: 360 } })
