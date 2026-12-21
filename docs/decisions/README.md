@@ -1,5 +1,7 @@
 # Architecture decisions
 
+- [ADR-0064 — Daily programming and adherence](ADR-0064-daily-programming-adherence.md) — proposed Today history, acceptance and explicit workout links.
+
 - [ADR-0063 — Review and record supervised training in chat](ADR-0063-reviewed-training-in-chat.md) — Today, reviewed sessions, linked completions and monthly evidence.
 
 - [ADR-0057: Personal records from completed rep-max sets](ADR-0057-personal-record-rep-maxes.md) — exact lift and rep count, workout capture projections, history backfill, and release compatibility.

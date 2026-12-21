@@ -84,6 +84,25 @@ async function openProgress(initial: unknown, failedRecords = false) {
 }
 
 describe('current-month plan vs. actual in Training progress', () => {
+  it('shows daily decisions and execution separately from weekly follow-through', async () => {
+    const ratio = { denominator: 3, count: 1, rate: 1/3 }
+    const { get } = await openProgress({ ...review, dailyProgramming: {
+      presentedDays: 3, decisions: { acceptedAsWritten: ratio, acceptedWithChanges: ratio, noDecision: ratio },
+      linkedCompletion: { denominator: 2, count: 1, rate: 0.5 },
+      days: [{ date, versions: [{ changes: [{ before: { activity: 'Press', dose: '3 x 5', rest: '60s' },
+        after: { activity: 'Bench', dose: '3 x 4', rest: '90s' } }] }], execution: { work: [
+        { planned: { activity: 'Bench' }, status: 'modified', changes: [{ field: 'sets', before: 3, after: 2 }] },
+        { planned: { activity: 'Run' }, status: 'unreported' },
+      ] } }],
+    } })
+    expect(get('progress-decisions').textContent).toContain('No decision 1/3 (33%)')
+    expect(get('progress-linked').textContent).toContain('1/2 (50%)')
+    get('progress-review-toggle').click()
+    for (const part of ['Draft edit · Press', '→ Bench', 'sets 3 → 2', 'Run · unreported']) {
+      expect(get('progress-review-details').textContent).toContain(part)
+    }
+  })
+
   it('reads lazily and keeps verified links, logged totals, movement gaps and goal comparisons separate', async () => {
     const { get } = await openProgress(review)
     expect(get('progress-review-status').textContent).toContain('partial weeks')

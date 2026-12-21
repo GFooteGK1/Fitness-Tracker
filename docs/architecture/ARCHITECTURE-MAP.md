@@ -1,5 +1,10 @@
 # SociusFit Architecture Map
 
+[ADR-0064](../decisions/ADR-0064-daily-programming-adherence.md) proposes an
+append-only journal of actionable Today versions. The verified Today server
+pins acceptance. The existing workout capture transaction links only explicitly
+mapped events. Monthly review separates daily decisions from scheduled weeks.
+
 Nutrition Trends and the owner coaching reader share the WHOOP cycle energy
 projection in app/lib/whoop/cycle-energy.ts. It reads versioned physiological
 cycles and derives kcal from stored kJ. Calendar-day nutrition and dated

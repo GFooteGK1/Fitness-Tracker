@@ -26,6 +26,8 @@ export const trainingProgressMarkup = String.raw`
           <p id="progress-review-status" class="muted section-note" role="status"></p>
           <div id="progress-review-content" hidden>
             <dl>
+              <div><dt>Today plans</dt><dd id="progress-decisions"></dd></div>
+              <div><dt>Linked work</dt><dd id="progress-linked"></dd></div>
               <div><dt>Schedule</dt><dd id="progress-adherence"></dd></div>
               <div><dt>Logged</dt><dd id="progress-exposure"></dd></div>
               <div><dt>Goal change</dt><dd id="progress-goal"></dd></div>
@@ -120,6 +122,40 @@ export const trainingProgressScript = String.raw`
             + reps + (exposure.status === 'partial' ? ' · partial' : '');
         }
 
+        function dailySummary(daily, shortDate) {
+          const ratio = value => value?.denominator
+            ? value.count + '/' + value.denominator + ' (' + Math.round(value.rate * 100) + '%)' : 'No eligible days';
+          const decisions = daily?.decisions;
+          const summary = !decisions ? 'Decision history unavailable' : !daily.presentedDays ? 'No recorded prescriptions'
+            : 'As written ' + ratio(decisions.acceptedAsWritten) + ' · Changed ' + ratio(decisions.acceptedWithChanges)
+              + ' · No decision ' + ratio(decisions.noDecision);
+          byId('progress-decisions').textContent = summary;
+          byId('progress-linked').textContent = !decisions ? 'Unavailable' : daily.linkedCompletion?.denominator
+            ? ratio(daily.linkedCompletion) + ' of accepted training or recovery days' : 'No accepted training or recovery days';
+          const lines = [];
+          const plan = row => row ? row.activity + ' · ' + row.dose + ' · rest ' + row.rest : 'none';
+          const value = amount => Array.isArray(amount) ? amount.map(value).join(', ')
+            : amount?.unit ? amount.value + ' ' + amount.unit : amount ?? 'unknown';
+          const label = key => ({ durationSeconds: 'duration (s)', restSeconds: 'rest (s)' })[key] ?? key;
+          for (const day of daily?.days ?? []) {
+            const prefix = shortDate(day.date) + ' · ';
+            for (const version of day.versions) {
+              for (const edit of version.changes ?? []) {
+                lines.push(prefix + 'Draft edit · ' + plan(edit.before) + ' → ' + plan(edit.after));
+              }
+            }
+            if (day.execution?.status === 'needs_review') lines.push(prefix + 'Linked workout needs review.');
+            for (const row of day.execution?.work ?? []) {
+              const changes = (row.changes ?? []).map(change =>
+                label(change.field) + ' ' + value(change.before) + ' → ' + value(change.after));
+              if (row.unknown?.length) changes.push('Unknown ' + row.unknown.map(label).join(', '));
+              lines.push(prefix + (row.planned?.activity ?? row.actual?.activity) + ' · ' + row.status
+                + (changes.length ? ' · ' + changes.join(' · ') : ''));
+            }
+          }
+          return lines;
+        }
+
         function renderReview(review) {
           const { adherence, resistanceExposure: exposure, goalOutcomes } = review;
           const shortDate = date => recordDate.format(new Date(date + 'T12:00:00Z'));
@@ -132,7 +168,7 @@ export const trainingProgressScript = String.raw`
           byId('progress-goal').textContent = goalOutcomes?.reason === 'no_linked_baseline'
             ? 'No linked baseline' : 'No verified comparison';
 
-          const lines = [];
+          const lines = dailySummary(review.dailyProgramming, shortDate);
           for (const item of coverage?.notCounted ?? []) {
             lines.push(shortDate(item.date) + ' · Logged, not counted yet. ' + item.reason);
           }

@@ -35,7 +35,7 @@ async function withMonthlyReviewHost(dbUser: string, exercise: (client: Client, 
     await server.connect(serverTransport)
     await client.connect(clientTransport)
     await exercise(client, db)
-    expect(db.rpc).not.toHaveBeenCalled()
+    for (const [name] of vi.mocked(db.rpc).mock.calls) expect(name).toBe('read_daily_programming')
   } finally {
     await client.close()
     await server.close()

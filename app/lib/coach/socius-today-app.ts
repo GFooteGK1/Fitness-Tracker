@@ -3,7 +3,7 @@ import { formatUTCAsLocalDateWithOffset, isValidTimezoneOffset, localDateToUTCSt
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject, type ContextRow } from './coaching-context'
 import type { readTodayContext } from './coaching-context-server'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
-import type { readDailySessionDraft } from './daily-session-draft'
+import type { DailyDecision, readDailySessionDraft } from './daily-session-draft'
 import {
   dailyCheckInSchema, legacyDailyCheckInSchema, parseDailyCheckIn, parseLegacyDailyCheckIn,
   saveDailyCheckIn, toLegacyDailyCheckIn,
@@ -41,11 +41,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v22.html',
   'ui://socius/today-v23.html',
   'ui://socius/today-v24.html',
+  'ui://socius/today-v25.html',
 ]
 
 export const sociusTodayResource = {
   // ChatGPT caches by URI. v25 restores the morning check-in form.
-  uri: 'ui://socius/today-v25.html',
+  uri: 'ui://socius/today-v26.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -186,7 +187,9 @@ async function projectSessionDraft(context: CoachingContext, workout: WorkoutTod
   const acceptedPlanId = contextObject(acceptedPlan) && typeof acceptedPlan.id === 'string' ? acceptedPlan.id : null
   const safetyBinding = sessionDraftSafetyBinding(projectSessionDraftRequirement(restrictions), acceptedPlanId)
   const projected = readStoredSessionDraft(stored.draft, localDate, safetyBinding)
-  return projected.status === 'saved' ? { sessionDraftStatus: projected.status, sessionDraft: projected.draft, sessionSaveKind: sessionSaveKind(stored.draft) } as const
+  return projected.status === 'saved' ? { sessionDraftStatus: projected.status, sessionDraft: projected.draft,
+    revision: contextObject(stored.draft) && typeof stored.draft.revision === 'string' ? stored.draft.revision : null,
+    sessionSaveKind: sessionSaveKind(stored.draft) } as const
     : { sessionDraftStatus: projected.status } as const
 }
 
@@ -329,13 +332,18 @@ export function createSociusTodayTool(
     readWorkoutRecovery: ReturnType<typeof createOwnedWorkoutRecoveryReader>
     readTodayRecovery: ReturnType<typeof createOwnedTodayRecoveryReader>
     readSessionDraft: ReadSessionDraft
+    readDecision?: (date: string, revision: string) => Promise<DailyDecision>
   },
 ) {
   async function readTodaySnapshot(tzOffset: number, expected?: unknown) {
     const context = await readContext({ tzOffset, days: 7 })
     const workout = await options.readWorkout(context)
-    const session = await projectSessionDraft(context, workout, options.readSessionDraft, expected)
-    return { context, workout, session }
+    const projected = await projectSessionDraft(context, workout, options.readSessionDraft, expected)
+    if (projected.sessionDraftStatus !== 'saved') return { context, workout, session: projected }
+    const { revision, ...session } = projected
+    const decision = revision && options.readDecision && expected === undefined
+      ? await options.readDecision(context.localDate, revision) : undefined
+    return { context, workout, session: { ...session, ...(decision ? { sessionDecision: decision } : {}) } }
   }
 
   return {
