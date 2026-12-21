@@ -6,8 +6,12 @@ ${chartStyles}
     #nutrition-card .socius-card-body { display: grid; gap: .65rem; }
     #nutrition-nav { display: flex; gap: .35rem; margin-bottom: .65rem; }
     #nutrition-nav button { flex: 1; min-width: 0; padding-inline: .35rem; }
-    #nutrition-nav button[aria-pressed="false"] { color: var(--accent); border-color: var(--line); background: var(--surface); }
-    #nutrition-daily { padding: .85rem; }
+    #nutrition-nav button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: currentColor; }
+    #nutrition-nav button[aria-pressed="false"] { color: var(--foreground); border-color: var(--line); background: var(--surface); }
+    #nutrition-daily { padding: var(--card-padding); }
+    #nutrition-date { color: var(--foreground); }
+    #nutrition-card details.socius-card { border-top: 1px solid var(--line); }
+    #nutrition-card summary { cursor: pointer; min-height: 44px; }
     #nutrition-progress, #nutrition-week-progress { display: grid; gap: .7rem; margin-block: .35rem; }
     #nutrition-progress, #nutrition-meal-list { list-style: none; padding: 0; margin-inline: 0; }
     #nutrition-progress .nutrition-macro-heading p { text-align: end; }

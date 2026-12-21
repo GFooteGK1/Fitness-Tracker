@@ -81,7 +81,7 @@ describe('SociusFit inline session draft', () => {
     expect(element('session-draft').hidden).toBe(true)
     deliver({ structuredContent: { sessionDraft: draft } })
     expect(element('session-draft').hidden).toBe(true)
-    expect(element('draft-status').textContent).toBe('Session draft is unavailable.')
+    expect(element('draft-status').textContent).toBe('Session draft is unavailable. Ask Socius to show it again.')
 
     const title = '<img src=x onerror=alert(1)>Workout'
     deliver({ _meta: { sessionDraft: { ...draft, title, planUse: 'adjust', historyComplete: false, sourceDates: [] } } })

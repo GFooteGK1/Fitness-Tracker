@@ -60,9 +60,10 @@ export const legacySessionDraftResourceUris: readonly string[] = [
   'ui://socius/session-draft-v1.html',
   'ui://socius/session-draft-v2.html',
   'ui://socius/session-draft-v3.html',
+  'ui://socius/session-draft-v4.html',
 ]
 export const sessionDraftResource = {
-  uri: 'ui://socius/session-draft-v4.html', name: 'SociusFit session draft', mimeType: 'text/html;profile=mcp-app',
+  uri: 'ui://socius/session-draft-v5.html', name: 'SociusFit session draft', mimeType: 'text/html;profile=mcp-app',
 } as const
 
 export const sessionDraftResourceContents = {

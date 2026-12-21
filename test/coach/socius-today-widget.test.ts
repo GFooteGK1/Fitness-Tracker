@@ -77,6 +77,7 @@ const trainingProgress = {
 
 function mountWidget(workoutRecommendation = initialRecommendation, browserClock = todayClock(), options: {
   schedule?: { status: string; programTitle?: string }
+  currentWeek?: unknown
   savedCheckIn?: CheckIn
   savedRelativeCheckIn?: typeof relativeCheckIn
   oldServer?: boolean
@@ -166,6 +167,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
         result = { _meta: {
           today: {
             date: todayDate, readAt, workoutRecommendation, sessions: workoutRecommendation.sessions,
+            currentWeek: options.currentWeek,
             ...(options.legacySchedule ? { sessionStatus: workoutRecommendation.sessions.length ? 'scheduled' : 'none' } : { schedule }),
             recentWork: [], lastWorkout: { ...lastWorkout, date: options.lastWorkoutDate ?? lastWorkout.date },
             recovery: todayRecovery, workoutRecoveryKey,
@@ -185,7 +187,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
         : selected.date === (options.lastWorkoutDate ?? lastWorkout.date)
           ? [{ label: 'Saved workout', revision: 1, details: ['Front squat · 3 sets'] }] : []
       result = { _meta: { activity: {
-        ...selected,
+        ...selected, corrections: { meals: selected.date === '2026-11-18', workouts: false },
         workouts: { status: entries.length ? 'available' : 'no_records', entries },
         meals: { status: 'available', entries: [{ label: 'Logged lunch', revision: 1, details: ['Turkey sandwich'] }] },
       } } }
@@ -309,7 +311,8 @@ describe('SociusFit dashboard', () => {
     const { element, widget, requests } = mountWidget()
     await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
     const cards = Array.from(element('today-content').querySelectorAll(':scope > .socius-card'))
-    expect(cards.map(card => card.id)).toEqual(['schedule-card', 'training-session', 'whoop-panel', 'last-workout'])
+    expect(cards.map(card => card.id)).toEqual(['schedule-card', 'current-week', 'training-session', 'whoop-panel', 'last-workout'])
+    expect(element('current-week').hidden).toBe(true)
     expect(element('schedule-title').textContent).toBe('Aerobic session')
     expect(element('schedule-program').textContent).toBe('Training block')
     expect(element('schedule-next').textContent).toMatch(/chat/)
@@ -383,6 +386,42 @@ describe('SociusFit dashboard', () => {
     if (['rest', 'none', 'unavailable'].includes(status)) expect(element('accepted-plan-details').hidden).toBe(true)
     if (!['rest', 'none'].includes(status)) expect(element('training-session').hidden).toBe(true)
   })
+
+  it('shows all seven dated slots and expands only the selected workout without sending a message', async () => {
+    const days = ['completed', 'rest', 'unverified', 'skipped', 'planned', 'rest', 'planned'].map((status, index) => ({
+      date: '2026-11-' + (16 + index), status,
+      ...(status === 'rest' ? {} : { title: 'Bench <img src=x>', details: ['155 lb · 3, 4, 5, 6, 7 reps'] }),
+    }))
+    const { element, requests } = mountWidget(initialRecommendation, todayClock(), {
+      currentWeek: { status: 'accepted', startsOn: days[0].date, endsOn: days[6].date, days },
+    })
+    await vi.waitFor(() => expect(element('current-week').hidden).toBe(false))
+    const list = element('current-week-days')
+    expect(list.children).toHaveLength(7)
+    expect(list.querySelector('[aria-current="date"] time')?.getAttribute('datetime')).toBe(date)
+    expect(list.children[1].querySelector('details')).toBeNull()
+    expect(list.querySelector('img')).toBeNull()
+    expect(list.textContent).toContain('Link unverified')
+    expect(list.textContent).toContain('Completed · linked')
+    expect(list.querySelector('details[open]')).toBeNull()
+    list.children[4].querySelector('summary')!.click()
+    expect(list.querySelectorAll('details[open]')).toHaveLength(1)
+    expect(list.querySelector('details[open]')?.textContent).toContain('155 lb')
+    expect(requests.filter(r => r.method === 'tools/call' || r.method === 'ui/message')).toHaveLength(1)
+    element('today-refresh').click()
+    await vi.waitFor(() => expect(element('today-refresh-status').textContent).toBe('Today refreshed.'))
+    expect(list.querySelector('details[open]')?.textContent).toContain('155 lb')
+  })
+
+  it.each([['none', 'No accepted week'], ['unavailable', 'Current week unavailable'], ['accepted', 'Current week unavailable']])(
+    'does not display stale week content for %s', async (status, label) => {
+      const { element } = mountWidget(initialRecommendation, todayClock(), {
+        currentWeek: { status, days: [{ date: '2026-09-14', title: 'Historical session' }] },
+      })
+      await vi.waitFor(() => expect(element('current-week-status').textContent).toContain(label))
+      expect(element('current-week-days').childElementCount).toBe(0)
+    },
+  )
 
   it('retains the accepted session and saved draft from a v22 response after rollback', async () => {
     const { element } = mountWidget(initialRecommendation, todayClock(), {
@@ -709,18 +748,22 @@ describe('SociusFit dashboard', () => {
     await vi.waitFor(() => expect(element('activity-card').hidden).toBe(false))
     expect(element('view-title').textContent).toBe('History')
     const workoutDate = element('activity-date') as HTMLInputElement
-    expect(widget.querySelector('label[for="activity-date"]')?.textContent?.trim()).toBe('Workout date')
+    expect(widget.querySelector('label[for="activity-date"]')?.textContent?.trim()).toBe('Workout and meal date')
     expect(workoutDate.type).toBe('date')
     expect(workoutDate.max).toBe(date)
     expect(workoutDate.value).toBe('2026-11-18')
     expect(element('activity-workouts').textContent).toContain('Front squat · 3 sets')
+    expect(widget.querySelector('[data-correct="workouts"]')).toBeNull()
+    widget.querySelector<HTMLButtonElement>('[data-correct="meals"] button')!.click()
+    expect(widget.querySelector('[data-correct="meals"] [role="status"]')?.textContent).toContain('meal from 2026-11-18')
 
     workoutDate.value = '2026-11-07'
     workoutDate.dispatchEvent(new Event('change', { bubbles: true }))
     await vi.waitFor(() => expect(element('activity-workouts').textContent).toContain('Dumbbell row · 3 sets'))
     expect(element('activity-card-date').getAttribute('datetime')).toBe('2026-11-07')
     expect(element('activity-workouts').textContent).toContain('Revised')
-    expect(widget.getElementById('activity-meals')).toBeNull()
+    expect(element('activity-meals').textContent).toContain('Turkey sandwich')
+    expect(element('activity-card').querySelector('[data-correct]')).toBeNull()
 
     workoutDate.value = '2026-11-21'
     workoutDate.dispatchEvent(new Event('change', { bubbles: true }))

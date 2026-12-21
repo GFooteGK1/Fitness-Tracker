@@ -1,8 +1,9 @@
 import { mcpHostBridgeScript } from './activity-app-ui'
-import { sociusThemeStyles } from './socius-card-styles'
+import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 
+export const legacyNutritionWriteResourceUri = 'ui://socius/nutrition-change-v1.html'
 export const nutritionWriteResource = {
-  uri: 'ui://socius/nutrition-change-v1.html',
+  uri: 'ui://socius/nutrition-change-v2.html',
   name: 'Review Nutrition change',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -17,22 +18,26 @@ export const nutritionWriteResourceContents = {
 <title>Review Nutrition change</title>
 <style>
 ${sociusThemeStyles}
+${sociusCardStyles}
+* { box-sizing: border-box; }
 body { margin: 0; background: var(--background); color: var(--foreground); font: 1rem/1.5 system-ui, sans-serif; }
-main { padding: 1rem; overflow-wrap: anywhere; }
+main { padding: .75rem; overflow-wrap: anywhere; }
+main > .socius-card { margin: 0; }
+#status:not([data-error]) { color: var(--muted); }
 h1 { font-size: 1.2rem; margin: 0 0 .5rem; }
 p { margin: .35rem 0; }
 ul { margin: .5rem 0; padding-inline-start: 1.5rem; }
 button { min-height: 44px; min-width: 44px; width: 100%; max-width: 20rem; margin-top: .75rem; padding: .55rem 1rem;
-  border: 1px solid var(--foreground); border-radius: .5rem; background: var(--foreground); color: var(--background); font: inherit; font-weight: 650; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  border: 1px solid transparent; border-radius: .7rem; background: var(--accent); color: var(--action-text);
+  font: inherit; font-weight: 650; touch-action: manipulation; cursor: pointer; }
 button:disabled { opacity: .55; }
 </style></head>
-<body><main>
+<body><main><section class="socius-card" aria-labelledby="title">
 <h1 id="title">Review Nutrition change</h1>
 <ul id="details" aria-label="Proposed values" hidden></ul>
 <button type="button" id="confirm" disabled hidden>Confirm and save</button>
 <p id="status" role="status">Loading the proposed change…</p>
-</main>
+</section></main>
 <script>
 ${mcpHostBridgeScript}
 const button = document.getElementById('confirm');
@@ -62,6 +67,7 @@ const host = createMcpHostBridge({
     button.hidden = !proposal;
     button.disabled = !proposal || !ready;
     button.textContent = 'Confirm and save';
+    status.toggleAttribute('data-error', !proposal);
     status.textContent = proposal ? 'Review these values before saving.' : 'This proposal is unavailable.';
   },
   onClosed() { resize.disconnect(); button.disabled = true; },
@@ -70,10 +76,13 @@ button.addEventListener('click', async event => {
   if (!event.isTrusted || !ready || !proposal || pending || host.closed) return;
   pending = true;
   button.disabled = true;
+  status.removeAttribute('data-error');
   status.textContent = 'Saving…';
   try {
     const result = await host.request('tools/call', { name: 'confirm_socius_nutrition_change', arguments: { proposal } });
+    if (result?.isError) throw new Error('Unconfirmed save');
     const receipt = result?.structuredContent;
+    status.toggleAttribute('data-error', receipt?.status !== 'saved');
     if (receipt?.status === 'saved') {
       proposal = null;
       status.textContent = 'Saved and verified.';
@@ -88,6 +97,7 @@ button.addEventListener('click', async event => {
       throw new Error('Unconfirmed save');
     }
   } catch {
+    status.dataset.error = '';
     status.textContent = 'Could not verify the save. Retry this same proposal.';
     button.textContent = 'Retry this save';
   } finally {
@@ -101,6 +111,6 @@ host.initialize('socius-nutrition-change', 'inline').then(() => {
   ready = true;
   button.disabled = !proposal;
   resize.observe(document.body);
-}).catch(() => { status.textContent = 'Could not open the review. Ask Socius to show it again.'; });
+}).catch(() => { status.dataset.error = ''; status.textContent = 'Could not open the review. Ask Socius to show it again.'; });
 </script></body></html>`,
 }

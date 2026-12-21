@@ -3,6 +3,11 @@ export const trainingRecordsOrigin = 'https://www.sociusfit.com'
 export const trainingProgressStyles = String.raw`
     #training-progress h3, #training-progress h4 { margin: 0; }
     #training-progress .progress-subsection { border-top: 1px solid var(--line); margin-top: .9rem; padding-top: .9rem; }
+    #progress-review, #progress-signals { padding-bottom: .9rem; margin-bottom: .9rem; border-bottom: 1px solid var(--line); }
+    #progress-review dl > div, #progress-signals dl > div { display: grid; grid-template-columns: minmax(5rem, 30%) 1fr; gap: .65rem; }
+    #progress-review dd, #progress-signals dd { color: var(--foreground); font-variant-numeric: tabular-nums; }
+    #progress-review-toggle, #progress-review-details > li { margin-top: .65rem; }
+    #progress-review-details > li { padding-inline-start: .7rem; border-inline-start: .2rem solid var(--line); }
     .progress-workout-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
     .progress-workout-counts dd { color: var(--accent); font-size: 1.75rem; font-weight: 650; }
     .progress-mix > div, .progress-record { display: flex; justify-content: space-between; gap: .75rem; }
@@ -16,6 +21,27 @@ export const trainingProgressMarkup = String.raw`
     <details id="training-progress" class="socius-card">
       <summary><h2>Training progress</h2></summary>
       <div class="socius-card-body">
+        <section id="progress-review" aria-labelledby="progress-review-title">
+          <h3 id="progress-review-title">Plan vs. actual</h3>
+          <p id="progress-review-status" class="muted section-note" role="status"></p>
+          <div id="progress-review-content" hidden>
+            <dl>
+              <div><dt>Schedule</dt><dd id="progress-adherence"></dd></div>
+              <div><dt>Logged</dt><dd id="progress-exposure"></dd></div>
+              <div><dt>Goal change</dt><dd id="progress-goal"></dd></div>
+            </dl>
+            <button id="progress-review-toggle" class="secondary-action" type="button"
+              aria-expanded="false" aria-controls="progress-review-details">Show details</button>
+            <ul id="progress-review-details" hidden></ul>
+          </div>
+        </section>
+        <section id="progress-signals" aria-labelledby="progress-signals-title">
+          <h3 id="progress-signals-title">Today’s snapshot</h3>
+          <dl>
+            <div><dt>Nutrition</dt><dd id="progress-nutrition" role="status"></dd></div>
+            <div><dt>Recovery</dt><dd id="progress-recovery" role="status"></dd></div>
+          </dl>
+        </section>
         <p id="training-progress-status" class="muted" role="status" hidden></p>
         <div id="training-progress-content" hidden>
           <section aria-labelledby="training-summary-title">
@@ -61,6 +87,113 @@ export const trainingProgressScript = String.raw`
         const number = new Intl.NumberFormat();
         const recordDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
         let supportsOpenLink = false;
+        let reviewRevision = 0;
+        const reviewContent = byId('progress-review-content');
+        const details = byId('progress-review-details');
+        const toggle = byId('progress-review-toggle');
+        toggle.addEventListener('click', () => {
+          details.hidden = !details.hidden;
+          toggle.setAttribute('aria-expanded', String(!details.hidden));
+          toggle.textContent = details.hidden ? 'Show details' : 'Hide details';
+        });
+
+        function sessionSummary(adherence) {
+          const follow = adherence?.followThrough;
+          if (adherence?.status === 'no_accepted_plan') return 'No accepted plan · no adherence rate';
+          if (adherence?.status === 'partial') return 'Partial schedule · no adherence rate';
+          if (adherence?.status !== 'available' || !follow) return 'Schedule unavailable';
+          if (follow.sessionsDueForReview === 0) return 'No sessions due for review';
+          if (!Number.isInteger(follow.linkedCompletions) || !Number.isInteger(follow.sessionsDueForReview)) return 'Schedule unavailable';
+          return follow.linkedCompletions + ' of ' + follow.sessionsDueForReview + ' due sessions linked';
+        }
+
+        function exposureSummary(exposure) {
+          if (exposure?.status === 'no_records') return 'No workouts logged';
+          if (exposure?.status === 'no_qualifying_records') return 'No qualifying resistance work logged';
+          if (!['available', 'partial'].includes(exposure?.status)) return 'Resistance totals unavailable';
+          const counts = exposure.counted;
+          if (!counts?.physicalSets) return exposure.coverage?.notCounted?.length
+            ? 'Logged, not counted yet' : 'Resistance totals unavailable';
+          const reps = counts.setsWithUnknownRepetitions === counts.physicalSets || !Number.isInteger(counts.recordedRepetitions)
+            ? 'reps unknown' : number.format(counts.recordedRepetitions) + ' recorded reps';
+          return number.format(counts.physicalSets) + (counts.physicalSets === 1 ? ' resistance set · ' : ' resistance sets · ')
+            + reps + (exposure.status === 'partial' ? ' · partial' : '');
+        }
+
+        function renderReview(review) {
+          const { adherence, resistanceExposure: exposure, goalOutcomes } = review;
+          const shortDate = date => recordDate.format(new Date(date + 'T12:00:00Z'));
+          const coverage = exposure?.coverage;
+          const partialWeeks = coverage?.partialWeeks ?? [];
+          setNote('progress-review-status', 'Month to date through ' + shortDate(review.window.observedThroughDate)
+            + (partialWeeks.length ? ' · Includes partial weeks' : ''));
+          byId('progress-adherence').textContent = sessionSummary(adherence);
+          byId('progress-exposure').textContent = exposureSummary(exposure);
+          byId('progress-goal').textContent = goalOutcomes?.reason === 'no_linked_baseline'
+            ? 'No linked baseline' : 'No verified comparison';
+
+          const lines = [];
+          for (const item of coverage?.notCounted ?? []) {
+            lines.push(shortDate(item.date) + ' · Logged, not counted yet. ' + item.reason);
+          }
+          for (const week of partialWeeks) {
+            lines.push('Partial week · ' + shortDate(week.observedStartsOn) + ' – ' + shortDate(week.observedEndsOn));
+          }
+          if (coverage?.retrievalComplete === false) lines.push('Some workout records could not be read.');
+          if (exposure?.counted?.setsWithUnknownRepetitions) {
+            lines.push('Sets with missing rep counts · ' + exposure.counted.setsWithUnknownRepetitions);
+          }
+          if (exposure?.counted?.setsWithUnknownEffort) {
+            lines.push('Sets without individual effort ratings · ' + exposure.counted.setsWithUnknownEffort);
+          }
+          const totals = adherence?.totals;
+          for (const [key, label] of Object.entries({
+            openToday: 'Open today', upcoming: 'Upcoming', skipped: 'Skipped', noLinkedRecord: 'No linked workout',
+            unfinalizedEvidence: 'Awaiting completion', unverifiedCompletion: 'Unverified completion',
+            completedOutsideMonth: 'Completed outside this month', observedDaysWithoutVerifiedSchedule: 'Days without a verified schedule',
+          })) {
+            if (totals?.[key] > 0) lines.push(label + ' · ' + totals[key]);
+          }
+          const sets = adherence?.reviewedSets;
+          if (sets?.status === 'partial') lines.push('Set comparison is partial. Unreported work is unknown.');
+          if (sets?.status === 'unavailable') lines.push('Set comparison unavailable.');
+          for (const row of sets?.movements ?? []) {
+            const range = row.plannedRepsPerSet;
+            const reps = range.min === range.max ? range.min : range.min + '–' + range.max;
+            lines.push(shortDate(row.scheduledDate) + ' · ' + row.movementId.replaceAll('_', ' ')
+              + ' · Planned ' + row.plannedSets + ' × ' + reps + ' reps. '
+              + row.performedSets + ' sets reported, ' + row.setsWithinRepRange + ' in range.'
+              + (row.unreportedSets ? ' Unreported sets · ' + row.unreportedSets + '.' : '')
+              + (row.explicitlySkipped ? ' Skipped sets · ' + row.explicitlySkipped + '.' : '')
+              + (row.unknownReps ? ' Sets missing reps · ' + row.unknownReps + '.' : ''));
+          }
+          lines.push('A linked workout shows session follow-through. Goal change needs dated results for the same goal, protocol, unit and method.');
+          details.replaceChildren(...lines.map(text => element('li', text)));
+          reviewContent.hidden = false;
+        }
+
+        async function loadReview() {
+          const revision = ++reviewRevision;
+          const month = localDayKey(new Date()).slice(0, 7);
+          reviewContent.hidden = true;
+          toggle.setAttribute('aria-expanded', 'false');
+          toggle.textContent = 'Show details';
+          details.hidden = true;
+          setNote('progress-review-status', 'Checking this month’s training…');
+          try {
+            const result = await host.request('tools/call', { name: 'get_monthly_training_review', arguments: { month, timezone } });
+            if (host.closed || revision !== reviewRevision) return;
+            const review = result?.structuredContent?.review;
+            if (result?.isError || review?.schemaVersion !== 1 || review.window?.month !== month
+              || review.window.timezone !== timezone || !review.window.observedThroughDate?.startsWith(month + '-')
+              || month !== localDayKey(new Date()).slice(0, 7)) throw new Error('Review unavailable');
+            renderReview(review);
+          } catch {
+            if (!host.closed && revision === reviewRevision) {
+              setNote('progress-review-status', 'Monthly review unavailable. Refresh progress to try again.');
+            }
+          }
+        }
 
         function renderProgress(progress) {
           if (progress?.timezone !== timezone || !progress.records) throw new Error('Progress result missing');
@@ -99,9 +232,33 @@ export const trainingProgressScript = String.raw`
           content.hidden = false;
         }
 
+        async function loadSignals(revision) {
+          const date = localDayKey(new Date());
+          const note = byId('progress-nutrition');
+          note.textContent = 'Checking saved meals…';
+          try {
+            const result = await host.request('tools/call', { name: 'read_socius_nutrition', arguments: { timezone } });
+            if (host.closed || revision !== reviewRevision) return;
+            const data = result?._meta?.nutrition;
+            if (result?.isError || data?.date !== date || data?.timezone !== timezone || date !== localDayKey(new Date())) {
+              throw new Error('Nutrition unavailable');
+            }
+            const calories = data.totals?.calories;
+            const protein = data.totals?.protein;
+            note.textContent = data.mealStatus === 'no_records' ? 'No meals logged'
+              : data.mealStatus === 'available' && Number.isFinite(calories)
+                ? number.format(calories) + ' kcal logged' + (Number.isFinite(protein) ? ' · ' + number.format(protein) + ' g protein' : ' · Protein unknown')
+                : 'Logged totals unavailable';
+          } catch {
+            if (!host.closed && revision === reviewRevision) note.textContent = 'Nutrition unavailable';
+          }
+        }
+
         async function loadProgress() {
           if (!panel.open || host.closed || refresh.disabled) return;
           refresh.disabled = true;
+          void loadReview();
+          void loadSignals(reviewRevision);
           content.setAttribute('aria-busy', 'true');
           setNote('training-progress-status', 'Loading your training progress…');
           try {
@@ -146,6 +303,7 @@ export const trainingProgressScript = String.raw`
         });
 
         return {
+          refresh: loadProgress,
           setCapabilities(capabilities) {
             supportsOpenLink = Boolean(capabilities.openLinks);
             recordsLink.hidden = !supportsOpenLink && typeof window.openai?.openExternal !== 'function';

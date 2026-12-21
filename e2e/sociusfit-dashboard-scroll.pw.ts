@@ -1,4 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { sociusActivityHtml } from '../app/lib/coach/activity-app-ui'
+import { sessionDraftHtml } from '../app/lib/coach/session-draft-app-ui'
+import { nutritionWriteResourceContents } from '../app/lib/coach/nutrition-write-card'
 import { sociusTodayHtml } from '../app/lib/coach/today-app-ui'
 import { nutritionChartData } from '../app/lib/coach/nutrition-chart-data'
 import { trendsWindow } from '../app/lib/body-composition/read-trends'
@@ -14,7 +17,7 @@ const toolResults = {
       date, readAt, recentWork: [], assessment: { status: 'missing' },
       schedule: { status: 'planned', programTitle: 'Strength · Week 3' },
       sessions: [{ title: 'Bench press ladder', status: 'planned', details: ['155 lb · 3, 4, 5, 6, 7 reps'] }],
-      recovery: { status: 'saved', recoveryScore: 36, sleepPerformance: 79, strainScore: 0.5 },
+      recovery: { status: 'saved', recoveryScoreStatus: 'stored', recoveryScore: 36, sleepPerformance: 79, strainScore: 0.5 },
       lastWorkout: {
         status: 'available', date: latestWorkoutDate,
         movements: [{ name: 'Front squat', measurements: ['3 sets × 5 reps'] }],
@@ -25,6 +28,8 @@ const toolResults = {
   show_socius_activity: {
     activity: {
       date: latestWorkoutDate, timezone: 'America/Chicago',
+      corrections: { meals: true, workouts: true },
+      meals: { status: 'available', entries: [{ label: 'Lunch', sourceLabel: 'Text entry', revision: 2, details: ['Chicken salad', '467 kcal estimated'] }] },
       workouts: { status: 'available', entries: [{
         label: 'Strength session', revision: 1,
         details: [...Array.from({ length: 16 }, (_, index) => `Saved set ${index + 1} · 5 reps`), finalWorkoutDetail],
@@ -67,7 +72,7 @@ const toolResults = {
 type HostRequest = {
   method: string
   params?: {
-    name?: keyof typeof toolResults | 'get_nutrition_trends'
+    name?: keyof typeof toolResults | 'get_nutrition_trends' | 'get_monthly_training_review'
     arguments?: { days?: number; timezone?: string; date?: string, whoopOnly?: boolean }
     content?: { text: string }[]
   }
@@ -81,14 +86,22 @@ function defaultHostResponse({ method, params }: HostRequest) {
   if (name === 'show_socius_activity' && params?.arguments?.date) {
     return { _meta: { activity: { ...toolResults[name].activity, date: params.arguments.date } } }
   }
+  if (name === 'get_monthly_training_review') return { structuredContent: { review: {
+    schemaVersion: 1, window: { month: '2026-11', timezone: 'America/Chicago', observedThroughDate: date },
+    adherence: { status: 'available', followThrough: { linkedCompletions: 2, sessionsDueForReview: 3 } },
+    resistanceExposure: { status: 'partial', counted: { physicalSets: 5, recordedRepetitions: 25, setsWithUnknownEffort: 5 },
+      coverage: { notCounted: [{ date: '2026-11-14', reason: 'Imported quantities need review.' }],
+        partialWeeks: [{ observedStartsOn: date, observedEndsOn: date }] } },
+    goalOutcomes: { status: 'not_assessed', reason: 'no_linked_baseline' },
+  } } }
   return { _meta: name && name !== 'get_nutrition_trends' ? toolResults[name] : undefined }
 }
 
-async function openDashboard(page: Page, respond: (request: HostRequest) => unknown = defaultHostResponse) {
-  await page.clock.install({ time: new Date(readAt) })
+async function openDashboard(page: Page, respond: (request: HostRequest) => unknown = defaultHostResponse, html = sociusTodayHtml) {
+  if (html === sociusTodayHtml) await page.clock.install({ time: new Date(readAt) })
   await page.exposeFunction('sociusHostResponse', respond)
   await page.route('**/socius-test-widget', route => route.fulfill({
-    contentType: 'text/html; charset=utf-8', body: sociusTodayHtml,
+    contentType: 'text/html; charset=utf-8', body: html,
   }))
   await page.route('**/socius-test-host', route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
@@ -113,6 +126,99 @@ async function openDashboard(page: Page, respond: (request: HostRequest) => unkn
   }))
   await page.goto('/socius-test-host')
   return page.frameLocator('iframe[title="SociusFit"]')
+}
+
+for (const theme of ['light', 'dark']) {
+  const [background, surface, ink, muted, accent, danger] = theme === 'light'
+    ? ['rgb(233, 238, 245)', 'rgb(255, 255, 255)', 'rgb(0, 23, 63)', 'rgb(81, 88, 99)', 'rgb(71, 99, 17)', 'rgb(165, 43, 50)']
+    : ['rgb(22, 25, 29)', 'rgb(34, 37, 42)', 'rgb(230, 236, 245)', 'rgb(170, 178, 191)', 'rgb(213, 245, 152)', 'rgb(255, 173, 178)']
+  test('week, history, chat correction and progress in ' + theme, async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const calls: HostRequest[] = []
+    const saved = toolResults.open_socius_today
+    const currentWeek = { status: 'accepted', startsOn: date, endsOn: '2026-11-29', days: [
+      { date, ...saved.today.sessions[0] },
+      ...[24, 25, 26, 27, 28, 29].map(day => ({ date: '2026-11-' + day, status: 'rest' })),
+    ] }
+    let fail = false
+    const widget = await openDashboard(page, request => {
+      calls.push(request)
+      if (request.method === 'ui/initialize') return { hostContext: { ...hostContext, theme }, hostCapabilities: { message: { text: {} } } }
+      if (request.method === 'ui/message') return {}
+      if (request.params?.name === 'open_socius_today') return { _meta: { ...saved, today: { ...saved.today, currentWeek } } }
+      if (fail && request.params?.name === 'show_socius_activity') return { isError: true }
+      return defaultHostResponse(request)
+    })
+    await expect(widget.locator('#current-week-days > li')).toHaveCount(7)
+    await widget.locator('#current-week [aria-current="date"] summary').press('Enter')
+    await expect(widget.locator('#current-week .week-dose')).toContainText('155 lb')
+    await widget.locator('#show-activity').press('Enter')
+    await expect(widget.locator('body')).toHaveCSS('background-color', background)
+    await expect(widget.locator('#view-title')).toHaveCSS('color', ink)
+    await expect(widget.locator('#show-activity')).toHaveCSS('background-color', accent)
+    await expect(widget.locator('#activity-card')).toHaveCSS('background-color', surface)
+    const lunch = widget.locator('#activity-meals summary')
+    await lunch.press('Enter')
+    await expect(lunch).toHaveCSS('outline-color', accent)
+    await expect(widget.locator('#activity-meals .activity-detail')).toHaveCSS('color', muted)
+    await expect(widget.locator('#activity-meals .activity-detail')).toContainText('467 kcal estimated')
+    await expect(widget.locator('#activity-meals')).toContainText('Text entry')
+    await page.screenshot({ path: info.outputPath('history.png') })
+    await widget.locator('[data-correct="meals"] button').press('Enter')
+    await expect(widget.locator('[data-correct="meals"] [role="status"]')).toContainText('Continue in chat')
+    const messages = calls.filter(call => call.method === 'ui/message')
+    expect(messages).toHaveLength(1)
+    expect(messages[0].params?.content?.[0].text).toContain('meal from ' + latestWorkoutDate)
+    expect(JSON.stringify(messages)).not.toMatch(/Chicken salad|467/)
+    fail = true
+    await widget.locator('#activity-refresh').press('Enter')
+    await expect(widget.locator('#activity-load')).toHaveCSS('color', danger)
+    await expect(widget.locator('#activity-card')).toBeHidden()
+    expect(calls.some(call => call.params?.name === 'get_monthly_training_review')).toBe(false)
+    await widget.locator('#training-progress > summary').press('Enter')
+    await expect(widget.locator('#progress-adherence')).toContainText('2 of 3')
+    await expect(widget.locator('#progress-exposure')).toContainText('5 resistance sets · 25 recorded reps')
+    await expect(widget.locator('#progress-nutrition')).toContainText('887 kcal logged')
+    await expect(widget.locator('#progress-recovery')).toContainText('36%')
+    await page.screenshot({ path: info.outputPath('progress.png') })
+    await widget.locator('#progress-review-toggle').press('Enter')
+    await expect(widget.locator('#progress-review-details')).toContainText('Imported quantities need review.')
+    await widget.locator('#show-nutrition').press('Enter')
+    await expect(widget.locator('#nutrition-daily')).toHaveCSS('background-color', surface)
+    await expect(widget.locator('#nutrition-date')).toHaveCSS('color', ink)
+    await expect(widget.locator('#nutrition-nav [aria-pressed=true]')).toHaveCSS('color', accent)
+    await page.screenshot({ path: info.outputPath('nutrition.png') })
+    expect(calls.filter(call => call.method === 'tools/call').map(call => call.params?.name))
+      .not.toEqual(expect.arrayContaining(['amend_meal']))
+  })
+
+  for (const [html, status, result] of [
+    [sociusActivityHtml, '#inline-status', { _meta: toolResults.show_socius_activity }],
+    [sessionDraftHtml, '#draft-status', { isError: true }],
+    [nutritionWriteResourceContents.text, '#status', { structuredContent: { review: { title: 'Review weight', lines: ['180 lb'] } }, _meta: { nutritionProposal: 'synthetic' } }],
+  ] as const) {
+    test('inline ' + status + ' follows host theme in ' + theme, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 568 })
+      const widget = await openDashboard(page, request => request.method === 'ui/initialize'
+        ? { hostContext: { ...hostContext, theme, displayMode: 'inline' } }
+        : { isError: true, structuredContent: { status: 'saved' } }, html)
+      await expect(widget.locator('html')).toHaveAttribute('data-theme', theme)
+      await page.locator('iframe').evaluate((frame: HTMLIFrameElement, params) =>
+        frame.contentWindow!.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params }, '*'), result)
+      await expect(widget.locator('body')).toHaveCSS('background-color', background)
+      await expect(widget.locator('body')).toHaveCSS('color', ink)
+      await expect(widget.locator('.socius-card:visible').first()).toHaveCSS('background-color', surface)
+      if (status === '#inline-status') {
+        await expect(widget.locator('#activity-meals')).toContainText('Chicken salad')
+      } else if (status === '#status') {
+        await expect(widget.locator('#confirm')).toHaveCSS('background-color', accent)
+        await widget.locator('#confirm').press('Enter')
+        await expect(widget.locator('#status')).toContainText('Could not verify')
+      }
+      if (status !== '#inline-status') await expect(widget.locator(status)).toHaveCSS('color', danger)
+      expect(await widget.locator('body').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    })
+  }
 }
 
 test.describe('SociusFit Today’s training session', () => {
@@ -328,6 +434,8 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       const navigation = widget.getByRole('navigation', { name: 'SociusFit views' })
       const buttons = navigation.getByRole('button')
       await expect(buttons).toHaveText(['Today', 'History', 'Nutrition'])
+      // A wider fallback font can make Nutrition wider than one third of the safe area.
+      await buttons.last().evaluate(button => { button.style.letterSpacing = '.11em' })
 
       const { row, targets } = await navigation.evaluate(element => ({
         row: element.getBoundingClientRect().toJSON(),
@@ -609,16 +717,18 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       const trainingHistory = widget.locator('#activity-card')
       const historySummary = widget.locator('#activity-card > summary')
       await expect(trainingHistory).toHaveJSProperty('open', true)
-      const workoutDate = widget.getByLabel('Workout date')
+      const workoutDate = widget.getByLabel('Workout and meal date')
       await expect(workoutDate).toHaveValue(latestWorkoutDate)
       await expect(trainingHistory.locator('time')).toHaveAttribute('datetime', latestWorkoutDate)
       await expect(widget.getByRole('button', { name: /Previous day|Next day/ })).toHaveCount(0)
+      await trainingHistory.locator('#activity-workouts summary').press('Enter')
       await expect(lastWorkoutDetail).toBeVisible()
       await historySummary.press('Enter')
       await expect(lastWorkoutDetail).toBeHidden()
       await workoutDate.fill('2026-11-21')
       await expect(trainingHistory).toHaveJSProperty('open', true)
       await expect(trainingHistory.locator('time')).toHaveAttribute('datetime', '2026-11-21')
+      await trainingHistory.locator('#activity-workouts summary').press('Enter')
       await expect(lastWorkoutDetail).toBeVisible()
       await scrollDown(lastWorkoutDetail)
 
