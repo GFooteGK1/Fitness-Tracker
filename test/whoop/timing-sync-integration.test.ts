@@ -58,6 +58,30 @@ describe('synthetic sync orchestration: providers/token/database fully stubbed',
       timing_provenance: { scoreSnapshot: { recoveryScore: 71.25 } } })
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
+  it('preserves both signs of a cycle ID without collisions or lost timing after reconnect', async () => {
+    const { db, calls } = dbFixture()
+    const ids = [2147483647, -2147483647]
+    vi.mocked(api.getRecovery).mockResolvedValue(ids.map(cycle_id => ({ ...providerPayload('recovery'), cycle_id })) as never)
+    vi.mocked(api.getCycles).mockResolvedValue(ids.map(id => ({ ...providerPayload('cycle'), id })) as never)
+    vi.mocked(api.getSleep).mockResolvedValue([{ ...providerPayload('sleep'), cycle_id: ids[1] }] as never)
+    expect(await fullSync(syntheticTimingOwner, db)).toMatchObject({ success: true, recordsSynced: { recovery: 2, cycles: 2, sleep: 1 } })
+    for (const table of ['whoop_recovery', 'whoop_cycles']) {
+      const rows = calls.filter(c => c.table === table).flatMap(c => c.rows)
+      expect(rows.map(row => row.cycle_id)).toEqual(ids)
+      expect(rows.every(row => row.timing_ingested_at === timingNow)).toBe(true)
+    }
+    expect(calls.find(c => c.table === 'whoop_sleep')?.rows[0].provider_cycle_id).toBe(String(ids[1]))
+  })
+
+  it('keeps rejected provider payloads out of logs, status and sync responses', async () => {
+    const { db, calls } = dbFixture()
+    vi.mocked(api.getRecovery).mockResolvedValue([{ ...providerPayload('recovery'), cycle_id: 0, private: 'payload-marker' }] as never)
+    const result = await fullSync(syntheticTimingOwner, db)
+    expect(result.success).toBe(false)
+    expect(result.errors?.[0]).toContain('Invalid WHOOP recovery identifier')
+    expect(JSON.stringify([result, calls, vi.mocked(console.error).mock.calls])).not.toContain('payload-marker')
+  })
+
   it('empty ordinary results cause no health or timing upserts', async () => {
     for (const fn of [api.getRecovery, api.getSleep, api.getCycles, api.getWorkouts]) vi.mocked(fn).mockResolvedValue([])
     const { db, calls } = dbFixture(); expect((await fullSync(syntheticTimingOwner, db)).recordsSynced).toEqual({ recovery: 0, sleep: 0, cycles: 0, workouts: 0 })

@@ -147,12 +147,13 @@ export async function GET(request: NextRequest) {
       // Non-fatal - continue with success
     }
 
-    // 11. Trigger initial sync (non-blocking — don't fail OAuth if sync fails)
+    // 11. Report initial import separately from authorization.
     try {
-      await fullSync(user.id);
-      console.log('[WHOOP Callback] Initial sync completed for user:', user.id);
-    } catch (syncError) {
-      console.error('[WHOOP Callback] Initial sync failed (non-fatal):', syncError);
+      const result = await fullSync(user.id);
+      if (result.success) console.log('[WHOOP Callback] Initial sync completed');
+      else console.error('[WHOOP Callback] Initial sync failed (non-fatal)');
+    } catch {
+      console.error('[WHOOP Callback] Initial sync failed (non-fatal)');
       // Don't fail the OAuth flow — tokens are stored, user can retry sync later
     }
 

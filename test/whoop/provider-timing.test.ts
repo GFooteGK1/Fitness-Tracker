@@ -91,7 +91,8 @@ describe('complete provider timing snapshots from literal source requirements', 
     expect(project('recovery', { sleep_id: 42 })).toBeNull()
     expect(project('sleep', { cycle_id: '42' })).toBeNull()
     expect(project('sleep', { cycle_id: Number.MAX_SAFE_INTEGER + 1 })).toBeNull()
-    expect(project('sleep', { cycle_id: -1 })).toBeNull()
+    expect(project('sleep', { cycle_id: 0 })).toBeNull()
+    expect(project('sleep', { cycle_id: -1 })).toMatchObject({ provider_cycle_id: '-1' })
     expect(projectProviderTiming('cycle', null, {}, timingNow)).toBeNull()
   })
   it('accepts an actual leap day, without interpreting it as a measurement day', () => {

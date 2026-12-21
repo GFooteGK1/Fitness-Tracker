@@ -264,7 +264,6 @@ export async function storeRecoveryData(
  */
 function transformRecoveryData(userId: string, apiData: any): Partial<WhoopRecovery> {
   try {
-    // Validate cycle_id is a positive integer
     assertValidWhoopIdentifier(apiData.cycle_id, 'recovery');
 
     return {
@@ -278,12 +277,7 @@ function transformRecoveryData(userId: string, apiData: any): Partial<WhoopRecov
       skin_temp_celsius: apiData.score?.skin_temp_celsius ?? null,
     };
   } catch (error) {
-    console.error('[WHOOP Sync] Failed to transform recovery data:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      apiData: JSON.stringify(apiData, null, 2),
-      userId
-    });
-    throw new Error(`Recovery data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}. API response structure: ${JSON.stringify(apiData)}`);
+    throw new Error(`Recovery data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
 
@@ -329,12 +323,7 @@ function transformSleepData(userId: string, apiData: any): Partial<WhoopSleep> {
       is_nap: apiData.nap ?? false,
     };
   } catch (error) {
-    console.error('[WHOOP Sync] Failed to transform sleep data:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      apiData: JSON.stringify(apiData, null, 2),
-      userId
-    });
-    throw new Error(`Sleep data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}. API response structure: ${JSON.stringify(apiData)}`);
+    throw new Error(`Sleep data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
 
@@ -365,7 +354,6 @@ export async function storeCycleData(
  */
 function transformCycleData(userId: string, apiData: any): Partial<WhoopCycle> {
   try {
-    // Validate cycle_id is a positive integer
     assertValidWhoopIdentifier(apiData.id, 'cycle');
     const energy = apiData.score_state === 'SCORED' ? apiData.score?.kilojoule : null;
 
@@ -379,12 +367,7 @@ function transformCycleData(userId: string, apiData: any): Partial<WhoopCycle> {
       max_heart_rate: apiData.score?.max_heart_rate ?? null,
     };
   } catch (error) {
-    console.error('[WHOOP Sync] Failed to transform cycle data:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      apiData: JSON.stringify(apiData, null, 2),
-      userId
-    });
-    throw new Error(`Cycle data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}. API response structure: ${JSON.stringify(apiData)}`);
+    throw new Error(`Cycle data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
 
@@ -434,12 +417,7 @@ function transformWorkoutData(userId: string, apiData: any): Partial<WhoopWorkou
       duration_ms: apiData.score?.duration_milli ?? null,
     };
   } catch (error) {
-    console.error('[WHOOP Sync] Failed to transform workout data:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      apiData: JSON.stringify(apiData, null, 2),
-      userId
-    });
-    throw new Error(`Workout data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}. API response structure: ${JSON.stringify(apiData)}`);
+    throw new Error(`Workout data transformation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
 

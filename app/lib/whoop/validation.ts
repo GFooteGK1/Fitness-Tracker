@@ -4,9 +4,14 @@
  * Validates WHOOP identifiers to ensure they match expected formats:
  * - Sleep IDs: UUID v4 strings
  * - Workout IDs: UUID v4 strings
- * - Cycle IDs: Positive integers
- * - Recovery IDs: Positive integers (via cycle_id)
+ * - Cycle IDs: Signed non-zero safe integers
+ * - Recovery IDs: Signed non-zero safe integers (via cycle_id)
  */
+
+// WHOOP returns signed cycle IDs as JSON numbers. Never round or drop the sign.
+export function isWhoopCycleId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value !== 0
+}
 
 /**
  * Validates that a string is a valid UUID format
@@ -42,7 +47,7 @@ export type WhoopDataType = 'sleep' | 'workout' | 'cycle' | 'recovery'
  * Validates WHOOP identifier based on data type
  *
  * - Sleep and Workout: Must be UUID v4 strings
- * - Cycle and Recovery: Must be positive integers
+ * - Cycle and Recovery: Must be signed non-zero safe integers
  *
  * @param value - The identifier value to validate
  * @param type - The type of WHOOP data
@@ -70,7 +75,7 @@ export function validateWhoopIdentifier(
     return validationResult(true, [])
   }
 
-  // Cycle and recovery IDs must be positive integers
+  // Recovery is keyed by the exact signed cycle ID.
   if (type === 'cycle' || type === 'recovery') {
     if (typeof value !== 'number') {
       errors.push(`${displayType} ID must be a number, received ${typeof value}`)
@@ -78,13 +83,13 @@ export function validateWhoopIdentifier(
     }
 
     if (!Number.isInteger(value)) {
-      errors.push(`${displayType} ID must be an integer, received: ${value}`)
-      return validationResult(false, errors, `${type} ID must be an integer, received: ${value}`)
+      errors.push(`${displayType} ID must be an integer`)
+      return validationResult(false, errors, `${type} ID must be an integer`)
     }
 
-    if (value <= 0) {
-      errors.push(`${displayType} ID must be a positive integer`)
-      return validationResult(false, errors, `${type} ID must be a positive integer`)
+    if (!isWhoopCycleId(value)) {
+      errors.push(`${displayType} ID must be a non-zero safe integer`)
+      return validationResult(false, errors, `${type} ID must be a non-zero safe integer`)
     }
 
     return validationResult(true, [])

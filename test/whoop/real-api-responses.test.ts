@@ -307,11 +307,9 @@ describe('Real WHOOP API v2 Response Parsing', () => {
       expect(cycleValidation.isValid).toBe(false)
       expect(cycleValidation.errors).toContain('Cycle ID must be a number, received string')
 
-      // Invalid cycle ID (negative)
-      const negativeCycleId = -1
-      const negativeValidation = validateWhoopIdentifier(negativeCycleId, 'cycle')
-      expect(negativeValidation.isValid).toBe(false)
-      expect(negativeValidation.errors).toContain('Cycle ID must be a positive integer')
+      // A negative ID is valid, but a numeric string is not a provider JSON number.
+      expect(validateWhoopIdentifier(-1, 'cycle').isValid).toBe(true)
+      expect(validateWhoopIdentifier('-1', 'cycle').isValid).toBe(false)
     })
   })
 

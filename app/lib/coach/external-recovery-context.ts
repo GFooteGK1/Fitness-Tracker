@@ -1,3 +1,4 @@
+import { isWhoopCycleId } from '../whoop/validation'
 import type { ContextRow, ContextSource } from './coaching-context'
 import { isWhoopSyncEligible } from '../agents/whoop-context-eligibility'
 
@@ -36,10 +37,8 @@ const timingColumns = ['provider_created_at', 'provider_updated_at', 'provider_i
   'provider_timezone_offset', 'provider_score_state', 'timing_ingested_at', 'timing_mapping_version', 'timing_provenance']
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v)
 // cycle_id is TEXT in storage, though the provider payload uses a JSON number.
-const positiveId = (v: unknown): boolean => {
-  const n = typeof v === 'string' && /^[1-9]\d{0,15}$/.test(v) ? Number(v) : v
-  return Number.isSafeInteger(n) && Number(n) > 0
-}
+const storedCycleId = (v: unknown): boolean =>
+  isWhoopCycleId(v) || (typeof v === 'string' && /^-?[1-9]\d{0,15}$/.test(v) && isWhoopCycleId(Number(v)))
 const zone = (v: unknown): v is string => typeof v === 'string' && v !== '-00:00' && /^(?:[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)$/.test(v)
 function boundRecoveryScore(row: ContextRow) {
   const provenance = row.timing_provenance as ContextRow | undefined
@@ -90,8 +89,8 @@ function retainedTiming(row: ContextRow | null, kind: keyof typeof fields, asOf:
     && Object.entries(expected).every(([key, value]) => (p as ContextRow)[key] === value) ? expected : null
   if (supplied && !provenance) issues.push(p == null ? 'timing_provenance_missing' : 'timing_provenance_invalid')
   const sleepId = kind === 'recovery' ? text('provider_sleep_id', uuid) : null
-  const cycleId = kind === 'sleep' ? text('provider_cycle_id', v => typeof v === 'string' && /^[1-9]\d{0,15}$/.test(v) && positiveId(Number(v))) : null
-  if (supplied && !(kind === 'sleep' ? uuid(r.sleep_id) : positiveId(r.cycle_id))) issues.push('source_identity_invalid')
+  const cycleId = kind === 'sleep' ? text('provider_cycle_id', v => typeof v === 'string' && storedCycleId(v)) : null
+  if (supplied && !(kind === 'sleep' ? uuid(r.sleep_id) : storedCycleId(r.cycle_id))) issues.push('source_identity_invalid')
   const status = !supplied ? 'unrecorded' : issues.some(v => v.endsWith('_invalid')) ? 'invalid'
     : issues.some(v => v.endsWith('_future')) ? 'future' : issues.length ? 'partial' : 'recorded'
   return {

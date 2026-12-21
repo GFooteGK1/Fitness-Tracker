@@ -212,6 +212,20 @@ describe('WHOOP owner webhook', () => {
     expect(storeSleepData).not.toHaveBeenCalled()
   })
 
+  it('preserves the cycle sign through both canonical requests and stores', async () => {
+    const client = serviceClient()
+    const cycle_id = -789
+    providerFetch.mockResolvedValueOnce(Response.json({ ...sleep, cycle_id }))
+      .mockResolvedValueOnce(Response.json({ ...recovery, cycle_id }))
+      .mockResolvedValueOnce(Response.json({ ...cycle, id: cycle_id }))
+    expect((await POST(signedRecoveryRequest())).status).toBe(204)
+    expect(providerFetch.mock.calls.slice(1).map(([url]) => String(url))).toEqual([
+      `${hostname}/developer/v2/cycle/-789/recovery`, `${hostname}/developer/v2/cycle/-789`,
+    ])
+    expect(storeRecoveryData).toHaveBeenCalledExactlyOnceWith(owner, [{ ...recovery, cycle_id }], client, true)
+    expect(storeCycleData).toHaveBeenCalledExactlyOnceWith(owner, [{ ...cycle, id: cycle_id }], client, true)
+  })
+
   it('does not request strain if the recovery write fails', async () => {
     const client = serviceClient()
     mockRecoveryReads()
@@ -286,6 +300,7 @@ describe('WHOOP owner webhook', () => {
   it.each([
     { ...recovery, user_id: 891 },
     { ...recovery, cycle_id: 790 },
+    { ...recovery, cycle_id: -789 },
     { ...recovery, sleep_id: otherOwner },
   ])('requires a recovery response consistent with the event and resolved sleep', async record => {
     serviceClient()
