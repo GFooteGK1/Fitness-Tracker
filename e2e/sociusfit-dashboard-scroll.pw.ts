@@ -72,8 +72,8 @@ const toolResults = {
 type HostRequest = {
   method: string
   params?: {
-    name?: keyof typeof toolResults | 'get_nutrition_trends' | 'get_monthly_training_review'
-    arguments?: { days?: number; timezone?: string; date?: string, whoopOnly?: boolean }
+    name?: keyof typeof toolResults | 'save_socius_today_check_in' | 'get_nutrition_trends' | 'get_monthly_training_review'
+    arguments?: { checkIn?: Record<string, number>; days?: number; timezone?: string; date?: string, whoopOnly?: boolean }
     content?: { text: string }[]
   }
 }
@@ -94,7 +94,7 @@ function defaultHostResponse({ method, params }: HostRequest) {
         partialWeeks: [{ observedStartsOn: date, observedEndsOn: date }] } },
     goalOutcomes: { status: 'not_assessed', reason: 'no_linked_baseline' },
   } } }
-  return { _meta: name && name !== 'get_nutrition_trends' ? toolResults[name] : undefined }
+  return { _meta: name && name !== 'save_socius_today_check_in' && name !== 'get_nutrition_trends' ? toolResults[name] : undefined }
 }
 
 async function openDashboard(page: Page, respond: (request: HostRequest) => unknown = defaultHostResponse, html = sociusTodayHtml) {
@@ -132,6 +132,43 @@ for (const theme of ['light', 'dark']) {
   const [background, surface, ink, muted, accent, danger] = theme === 'light'
     ? ['rgb(233, 238, 245)', 'rgb(255, 255, 255)', 'rgb(0, 23, 63)', 'rgb(81, 88, 99)', 'rgb(71, 99, 17)', 'rgb(165, 43, 50)']
     : ['rgb(22, 25, 29)', 'rgb(34, 37, 42)', 'rgb(230, 236, 245)', 'rgb(170, 178, 191)', 'rgb(213, 245, 152)', 'rgb(255, 173, 178)']
+  test('checks in by keyboard on a narrow phone in ' + theme, async ({ page }, info) => {
+    await page.setViewportSize({ width: 320, height: 844 })
+    const saves: HostRequest[] = []
+    const saved = toolResults.open_socius_today
+    const widget = await openDashboard(page, request => {
+      if (request.method === 'ui/initialize') return { hostContext: { ...hostContext, theme } }
+      if (request.params?.name === 'save_socius_today_check_in') {
+        saves.push(request)
+        return { _meta: { savedCheckIn: request.params.arguments } }
+      }
+      if (request.params?.name === 'open_socius_today' && saves.length) {
+        const assessment = { status: 'saved', scale: '1-to-5', checkIn: saves[0].params?.arguments?.checkIn }
+        return { _meta: { ...saved, today: { ...saved.today, assessment } } }
+      }
+      return defaultHostResponse(request)
+    })
+    const panel = widget.locator('#check-in-panel')
+    await expect(panel.locator('summary')).toHaveText('Morning check-in')
+    for (const field of ['Stress', 'Fatigue', 'Sleep', 'Soreness', 'Motivation']) {
+      const input = panel.getByRole('combobox', { name: field })
+      await expect(input).toHaveValue('')
+      await input.press('End')
+      await expect(input).toHaveValue('5')
+      expect(await input.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+    }
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const submit = panel.getByRole('button', { name: 'Save check-in', exact: true })
+    await submit.focus()
+    await page.screenshot({ path: info.outputPath('morning.png') })
+    await submit.press('Enter')
+    await expect(widget.locator('#check-in-status')).toHaveText('Check-in saved for today.')
+    await expect(panel.locator('summary')).toBeFocused()
+    await expect(panel).toHaveJSProperty('open', false)
+    expect(saves).toHaveLength(1)
+    expect(saves[0].params?.arguments).toMatchObject({ date, tzOffset: 360 })
+  })
+
   test('week, history, chat correction and progress in ' + theme, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 })
     const calls: HostRequest[] = []
@@ -334,9 +371,10 @@ test.describe('SociusFit Today’s training session', () => {
     const sessionToggle = session.locator('summary').first()
     const heading = session.getByRole('heading', { name: draft.title })
     await expect(widget.locator('#schedule-title')).toHaveText('Bench press ladder')
-    await expect(widget.locator('#today-content input, #today-content select, #today-content form')).toHaveCount(0)
+    await expect(checkIn.getByRole('combobox')).toHaveCount(5)
     await expect(session).toBeHidden()
-    await expect(checkIn).toBeHidden()
+    await expect(checkIn).toHaveJSProperty('open', true)
+    await expect(checkIn.getByLabel('Stress')).toHaveValue('')
     savedInChat = true
     await widget.getByRole('button', { name: 'Refresh Today' }).press('Enter')
     await expect(widget.locator('#check-in-status')).toHaveText('Check-in saved for today.')
@@ -344,7 +382,7 @@ test.describe('SociusFit Today’s training session', () => {
     await expect(session).toHaveJSProperty('open', false)
     await expect(checkIn).toHaveJSProperty('open', false)
     await checkIn.locator('summary').press('Enter')
-    await expect(checkIn.getByText('Stress · 4')).toBeVisible()
+    await expect(checkIn.getByLabel('Stress')).toHaveValue('4')
     await sessionToggle.press('Enter')
     await expect(heading).toBeVisible()
     await expect(session.getByText('3 sets × 5 reps')).toBeVisible()
@@ -358,7 +396,8 @@ test.describe('SociusFit Today’s training session', () => {
     currentDate = '2026-11-24'
     await page.clock.fastForward(12 * 60 * 60 * 1000 + 60_000)
     await expect(widget.locator('#today-date')).toHaveAttribute('datetime', currentDate)
-    await expect(checkIn).toBeHidden()
+    await expect(checkIn).toHaveJSProperty('open', true)
+    await expect(checkIn.getByLabel('Stress')).toHaveValue('')
     await expect(session).toBeHidden()
     await expect(widget.locator('#check-in-answers')).toBeEmpty()
   })

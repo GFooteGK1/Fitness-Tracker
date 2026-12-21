@@ -85,6 +85,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
   checkInEnabled?: boolean
   lastWorkoutDate?: string
   nutritionTargets?: MacroTotals
+  saveOutcome?: 'lost' | 'rejected'
   supportsDraft?: boolean
   supportsRecordsLink?: boolean
   draftSavingEnabled?: boolean
@@ -146,6 +147,13 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
       if (options.draftResponse === 'reject') error = { code: -32000, message: 'Message sending denied' }
       else if (options.draftResponse === 'error_result') result = { isError: true }
       else result = options.draftResponse === 'uncertain' ? null : {}
+    } else if (request.params?.name === 'save_socius_today_check_in') {
+      const args = request.params.arguments as { date: string; checkIn: CheckIn }
+      if (options.saveOutcome !== 'rejected') {
+        savedCheckIns.set(args.date, args.checkIn)
+        savedDraft = undefined
+      }
+      result = options.saveOutcome ? { isError: true } : { _meta: { savedCheckIn: { ...args, revision: checkInRevision } } }
     } else if (request.params?.name === 'open_socius_today') {
       const checkIn = savedCheckIns.get(todayDate)
       const draft = savedDraft?.date === todayDate ? savedDraft : undefined
@@ -307,7 +315,7 @@ describe('SociusFit dashboard', () => {
     expect(style.getPropertyValue('--host-safe-bottom')).toBe('0px')
   })
 
-  it('leads with the accepted session, leaves entry in chat and keeps the saved details collapsed', async () => {
+  it('leads with the accepted session, opens the morning check-in and keeps the saved details collapsed', async () => {
     const { element, widget, requests } = mountWidget()
     await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
     const cards = Array.from(element('today-content').querySelectorAll(':scope > .socius-card'))
@@ -316,11 +324,12 @@ describe('SociusFit dashboard', () => {
     expect(element('schedule-title').textContent).toBe('Aerobic session')
     expect(element('schedule-program').textContent).toBe('Training block')
     expect(element('schedule-next').textContent).toMatch(/chat/)
-    expect(element('today-content').querySelector('form, input, select, textarea, [contenteditable]')).toBeNull()
-    expect(widget.body.innerHTML).not.toMatch(/getUserMedia|save_socius_today_check_in|SpeechRecognition/)
+    expect(element('check-in-form').querySelectorAll('select[required]')).toHaveLength(5)
+    expect(widget.body.innerHTML).not.toMatch(/getUserMedia|SpeechRecognition/)
     expect(requests.filter(request => request.method === 'tools/call').map(request => request.params?.name)).toEqual(['open_socius_today'])
     expect(element('recovery-percent').textContent).toBe('79%')
-    expect(element('check-in-panel').hidden).toBe(true)
+    expect((element('check-in-panel') as HTMLDetailsElement).open).toBe(true)
+    expect((element('check-in-stress') as HTMLSelectElement).value).toBe('')
     expect(element('training-session').hidden).toBe(true)
     const acceptedPlan = element('accepted-plan-details') as HTMLDetailsElement
     expect(acceptedPlan.open).toBe(false)
@@ -353,6 +362,93 @@ describe('SociusFit dashboard', () => {
     expect(workout.open).toBe(false)
   })
 
+  function choose(element: (id: string) => HTMLElement, answers: Partial<CheckIn>) {
+    for (const [name, value] of Object.entries(answers)) {
+      const select = element('check-in-' + name) as HTMLSelectElement
+      select.value = String(value)
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+
+  it('preserves unfinished input, verifies a save, and allows a correction without sending chat', async () => {
+    const { element, requests } = mountWidget(initialRecommendation, todayClock(), {
+      supportsDraft: true, draftSavingEnabled: true,
+    })
+    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
+    const submit = element('check-in-submit') as HTMLButtonElement
+    choose(element, { stress: 5 })
+    expect(submit.disabled).toBe(true)
+    element('today-refresh').click()
+    await vi.waitFor(() => expect(element('today-refresh-status').textContent).toBe('Today refreshed.'))
+    expect((element('check-in-stress') as HTMLSelectElement).selectedOptions[0].textContent).toBe('5 · Very low')
+    choose(element, { sleep: 5, soreness: 1, fatigue: 2, motivation: 5 })
+    expect((element('check-in-motivation') as HTMLSelectElement).selectedOptions[0].textContent).toBe('5 · Very high')
+    submit.click()
+    submit.click()
+    await vi.waitFor(() => expect(element('check-in-status').textContent).toBe('Check-in saved for today.'))
+    const panel = element('check-in-panel') as HTMLDetailsElement
+    expect(panel.open).toBe(false)
+    expect(submit.disabled).toBe(true)
+    panel.open = true
+    choose(element, { fatigue: 4 })
+    submit.click()
+    await vi.waitFor(() => expect(panel.open).toBe(false))
+    const saves = requests.filter(request => request.params?.name === 'save_socius_today_check_in')
+    expect(saves).toHaveLength(2)
+    expect(saves[1].params?.arguments).toEqual({ date, tzOffset: new Date().getTimezoneOffset(),
+      checkIn: { stress: 5, sleep: 5, soreness: 1, fatigue: 4, motivation: 5 } })
+    expect(requests.some(request => request.method === 'ui/message')).toBe(false)
+  })
+
+  it.each(['lost', 'rejected'] as const)('reconciles a %s receipt before any draft handoff', async saveOutcome => {
+    const { element, requests, holdNextToday, releaseHeldToday } = mountWidget(initialRecommendation, todayClock(), {
+      supportsDraft: true, draftSavingEnabled: true, saveOutcome,
+    })
+    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
+    choose(element, usualCheckIn)
+    holdNextToday()
+    element('check-in-draft').click()
+    await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Checking'))
+    const messages = () => requests.filter(request => request.method === 'ui/message')
+    expect(messages()).toHaveLength(0)
+    releaseHeldToday()
+    if (saveOutcome === 'lost') {
+      await vi.waitFor(() => expect(messages()).toHaveLength(1))
+      expect(JSON.stringify(messages()[0])).toContain('expectedCheckInRevision ' + checkInRevision)
+      expect(JSON.stringify(messages()[0])).toContain('expectedLocalDate ' + date)
+    } else {
+      await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Could not confirm'))
+      expect(messages()).toHaveLength(0)
+      expect((element('check-in-stress') as HTMLSelectElement).value).toBe('3')
+    }
+    expect(requests.filter(request => request.params?.name === 'save_socius_today_check_in')).toHaveLength(1)
+  })
+
+  it('keeps a check-in available under a hold and suppresses a delayed draft request', async () => {
+    const { element, requests, holdDraft } = mountWidget(initialRecommendation, todayClock(), {
+      supportsDraft: true, draftSavingEnabled: true,
+    })
+    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
+    choose(element, usualCheckIn)
+    holdDraft()
+    element('check-in-draft').click()
+    await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Check-in saved'))
+    expect(element('check-in-draft').hidden).toBe(true)
+    expect(requests.some(request => request.method === 'ui/message')).toBe(false)
+  })
+
+  it('keeps a confirmed check-in when the draft handoff is rejected', async () => {
+    const { element, requests } = mountWidget(initialRecommendation, todayClock(), {
+      supportsDraft: true, draftSavingEnabled: true, draftResponse: 'reject',
+    })
+    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
+    choose(element, usualCheckIn)
+    element('check-in-draft').click()
+    await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Check-in saved for today. Check chat'))
+    expect(requests.filter(request => request.method === 'ui/message')).toHaveLength(1)
+    expect(element('training-session').hidden).toBe(true)
+  })
+
   it('announces saved answers only after a fresh read and never writes on refresh', async () => {
     const { element, requests, setSavedCheckIn, holdNextToday, releaseHeldToday, setDraft } =
       mountWidget(initialRecommendation, todayClock(), { draftSavingEnabled: true })
@@ -367,7 +463,7 @@ describe('SociusFit dashboard', () => {
     expect(status.textContent).toBe('No check-in saved today.')
     releaseHeldToday()
     await vi.waitFor(() => expect(status.textContent).toBe('Check-in saved for today.'))
-    expect(element('check-in-answers').textContent).toContain('Stress · 3')
+    expect((element('check-in-stress') as HTMLSelectElement).value).toBe('3')
     expect((element('training-session') as HTMLDetailsElement).open).toBe(false)
     expect(element('saved-session-phases').textContent).toContain('Bike20 minutesEffort Easy · Rest None')
     expect(element('schedule-title').textContent).toBe('Aerobic session')
@@ -468,6 +564,7 @@ describe('SociusFit dashboard', () => {
       savedRelativeCheckIn: relativeCheckIn, checkInEnabled: false, oldServer: true,
     })
     await vi.waitFor(() => expect(element('check-in-panel').hidden).toBe(false))
+    expect(element('check-in-form').hidden).toBe(true)
     expect(element('check-in-scale').textContent).toBe('Compared with usual')
     expect(element('check-in-answers').textContent).toContain('Sleep · Worse than usual')
   })
@@ -525,7 +622,8 @@ describe('SociusFit dashboard', () => {
 
     await vi.waitFor(() => expect(element('today-date').getAttribute('datetime')).toBe('2026-11-21'))
     expect(element('today-content').hidden).toBe(false)
-    expect(element('check-in-panel').hidden).toBe(true)
+    expect((element('check-in-panel') as HTMLDetailsElement).open).toBe(true)
+    expect((element('check-in-stress') as HTMLSelectElement).value).toBe('')
     expect(element('check-in-status').textContent).toBe('No check-in saved today.')
     expect(element('check-in-answers').textContent).toBe('')
     expect(workout.open).toBe(false)
@@ -571,7 +669,7 @@ describe('SociusFit dashboard', () => {
     expect(Array.from(element('recovery-dates').querySelectorAll('time')).map(time => time.dateTime)).toEqual([
       '2026-11-20T12:30:00Z', '2026-11-19T13:30:00Z', '2026-11-20T13:30:00Z', '2026-11-20T14:00:00Z',
     ])
-    expect(element('check-in-answers').textContent).toContain('Sleep · 3')
+    expect((element('check-in-sleep') as HTMLSelectElement).value).toBe('3')
     expect(workout.open).toBe(true)
     expect(todayCalls().at(-1)?.params?.arguments).toEqual({ tzOffset: expect.any(Number) })
   })

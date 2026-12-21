@@ -20,7 +20,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v24.html'
+const resourceUri = 'ui://socius/today-v25.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -30,6 +30,7 @@ const legacyResourceUris = [
   'ui://socius/today-v17.html', 'ui://socius/today-v18.html', 'ui://socius/today-v19.html',
   'ui://socius/today-v20.html', 'ui://socius/today-v21.html', 'ui://socius/today-v22.html',
   'ui://socius/today-v23.html',
+  'ui://socius/today-v24.html',
 ]
 const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 const activityUri = 'ui://socius/activity-v3.html'
@@ -232,7 +233,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       }])
       expect(resource.contents[0]).not.toHaveProperty('_meta.ui.permissions')
       expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="schedule-card"') })
-      expect(resource.contents[0]).toMatchObject({ text: expect.not.stringContaining('id="check-in-form"') })
+      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="check-in-form"') })
       expect(JSON.stringify(resource)).not.toContain(title)
       expect(JSON.stringify(resource)).not.toContain(owner)
       for (const uri of legacyResourceUris) {

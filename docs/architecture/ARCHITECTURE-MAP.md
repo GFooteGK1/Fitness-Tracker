@@ -66,8 +66,10 @@ The private ChatGPT Today view uses the existing owner OAuth guard. ADR-0048
 adds an explicit check-in save behind the MCP writes flag. `coach_daily_checkins`
 keeps one answer set per owner and local date. ADR-0051 adds five exact 1–5
 ratings and retains historical relative answers with their scale. Today and
-`get_coaching_context` read the same saved answers. Chat collects the check-in
-and confirms it from the persisted answers. The chosen LLM owns draft authoring.
+`get_coaching_context` read the same saved answers. The athlete can check in directly
+in Today or through chat. Today verifies the saved ratings by reading the
+local day again. Only an explicit combined save and draft request can start
+a chat handoff from the form. The chosen LLM owns draft authoring.
 
 Under [ADR-0063](../decisions/ADR-0063-reviewed-training-in-chat.md), the
 Today card shows the local accepted schedule first. Chat can accept an

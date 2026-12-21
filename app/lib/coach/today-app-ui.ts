@@ -4,6 +4,14 @@ import { chartScript } from './nutrition-chart-ui'
 import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 import { trainingProgressMarkup, trainingProgressScript, trainingProgressStyles } from './training-progress-app-ui'
 
+function ratingField(label: string, choices: string[]) {
+  const options = choices.map((choice, index) => '<option value="' + (index + 1) + '">' + (index + 1) + ' · ' + choice + '</option>')
+  return '<label>' + label + '<select id="check-in-' + label.toLowerCase() + '" required>'
+    + '<option value="" disabled selected>Choose</option>' + options.join('') + '</select></label>'
+}
+
+const strainChoices = ['Very high', 'High', 'Moderate', 'Low', 'Very low']
+
 /** A self-contained MCP Apps resource. Athlete data arrives only through the host's tool bridge. */
 export const sociusTodayHtml = String.raw`<!doctype html>
 <html lang="en">
@@ -209,6 +217,17 @@ ${sociusCardStyles}
     .week-dose { padding: 0 .5rem .8rem; }
     #today-refresh { display: block; margin-top: .6rem; }
     #today-content > details.socius-card { border-top: 1px solid var(--line); }
+    #check-in-panel { border-top: 1px solid var(--line); }
+    #check-in-panel > summary { color: var(--accent); font-weight: 700; }
+    #check-in-fields { border: 0; padding: 0; margin: .65rem 0; min-inline-size: 0; }
+    #check-in-fields label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: .25rem; min-height: 52px; font-weight: 600; }
+    #check-in-fields select { width: 9.5rem; max-width: 100%; min-height: 44px; padding: .35rem;
+      border: 1px solid var(--muted); border-radius: .5rem; font: inherit; font-weight: 400;
+      background: var(--surface); color: var(--foreground); }
+    #check-in-fields select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    #check-in-form button { margin-top: .4rem; }
+    #check-in-form button:disabled { cursor: default; }
     #check-in-status { margin-top: .75rem; }
     #check-in-status[data-error] { color: var(--danger); }
     .bullets { list-style: disc; padding-inline-start: 1.2rem; }
@@ -284,12 +303,25 @@ ${nutritionStyles}
           <summary>Session details</summary>
           <ul id="sessions"></ul>
         </details>
-        <p id="check-in-status" role="status" class="muted"></p>
         <details id="check-in-panel" class="recovery-timing" hidden>
-          <summary>Saved ratings</summary>
+          <summary>Morning check-in</summary>
           <p id="check-in-scale" class="muted"></p>
           <ul id="check-in-answers" class="bullets"></ul>
+          <form id="check-in-form" autocomplete="off" hidden>
+            <p id="check-in-instructions">1 is worst, 5 is best. A 5 means very low stress, fatigue or soreness.</p>
+            <fieldset id="check-in-fields" aria-label="How I am feeling" aria-describedby="check-in-instructions" disabled>
+              ${ratingField('Stress', strainChoices)}
+              ${ratingField('Fatigue', strainChoices)}
+              ${ratingField('Sleep', ['Very poor', 'Poor', 'Fair', 'Good', 'Very good'])}
+              ${ratingField('Soreness', strainChoices)}
+              ${ratingField('Motivation', ['Very low', 'Low', 'Moderate', 'High', 'Very high'])}
+            </fieldset>
+            <p id="check-in-warning" class="muted" hidden>Changing your ratings clears today’s saved draft.</p>
+            <button id="check-in-submit" type="submit" disabled>Save check-in</button>
+            <button id="check-in-draft" type="submit" class="secondary-action" hidden disabled>Save check-in &amp; draft session</button>
+          </form>
         </details>
+        <p id="check-in-status" role="status" class="muted"></p>
         <button id="today-refresh" type="button" class="secondary-action">Refresh Today</button>
         <p id="today-refresh-status" role="status"></p>
       </section>
@@ -428,6 +460,10 @@ ${mcpHostBridgeScript}
         },
       });
       const activityDate = byId('activity-date');
+      const checkInForm = byId('check-in-form');
+      let savedRatings = null;
+      let hadCheckIn = false;
+      let savingCheckIn = false;
       const checkInInputs = ['stress', 'fatigue', 'sleep', 'soreness', 'motivation'];
       const relativeRatings = {
         lower: 'Lower than usual', usual: 'Usual', higher: 'Higher than usual',
@@ -632,22 +668,126 @@ ${mcpHostBridgeScript}
         return { status: 'unavailable' };
       }
 
+      function checkInValues() {
+        return Object.fromEntries(checkInInputs.map(name => [name, Number(byId('check-in-' + name).value)]));
+      }
+
+      function ratingsMatch(answers, saved) {
+        return checkInInputs.every(name => answers[name] === (saved?.[name] ?? 0));
+      }
+
+      function syncCheckInControls() {
+        const answers = checkInValues();
+        const busy = savingCheckIn || byId('retry').disabled;
+        const disabled = checkInForm.hidden || busy || ratingsMatch(answers, savedRatings)
+          || !checkInInputs.every(name => isRating(answers[name]));
+        byId('check-in-fields').disabled = checkInForm.hidden || savingCheckIn;
+        byId('check-in-submit').disabled = disabled;
+        byId('check-in-draft').disabled = disabled || byId('check-in-draft').hidden;
+      }
+
       function renderCheckIn(today, features) {
         const assessment = parseAssessment(today.assessment ?? { ...today.checkIn, scale: 'relative-to-usual' });
         const saved = assessment.status === 'saved';
         const relative = assessment.scale === 'relative-to-usual';
+        const unavailable = assessment.status === 'unavailable';
+        const editable = features.checkInEnabled === true && !!today.assessment && !unavailable;
+        const panel = byId('check-in-panel');
+        const answers = checkInValues();
+        const ratings = saved && !relative ? assessment.checkIn : null;
+        // Same-day reads may arrive while the athlete is still choosing ratings.
+        const editing = !ratingsMatch(answers, savedRatings) && !ratingsMatch(answers, ratings);
+        savedRatings = ratings;
+        panel.hidden = !saved && !editable;
+        if (!editing) {
+          for (const name of checkInInputs) byId('check-in-' + name).value = ratings ? String(ratings[name]) : '';
+          if (checkInForm.hidden || saved !== hadCheckIn) panel.open = editable && !saved;
+        }
+        hadCheckIn = saved;
+        checkInForm.hidden = !editable;
+        byId('check-in-warning').hidden = today.sessionDraftStatus !== 'saved';
+        byId('check-in-draft').hidden = !hostSupportsDraft || !features.sessionDraftSavingEnabled
+          || !byId('saved-review').hidden || !['missing', 'saved'].includes(today.sessionDraftStatus)
+          || !['planned', 'rest', 'none'].includes(today.schedule?.status);
         const status = byId('check-in-status');
-        status.textContent = saved ? 'Check-in saved for today.'
-          : assessment.status === 'unavailable' ? 'Check-in unavailable. Refresh Today to check.'
-          : features.checkInEnabled ? 'No check-in saved today.' : 'Check-ins are off.';
-        status.toggleAttribute('data-error', assessment.status === 'unavailable');
-        byId('check-in-panel').hidden = !saved;
+        status.textContent = unavailable ? 'Check-in unavailable. Refresh Today to check.'
+          : editing && editable ? 'Your changes are not saved.'
+          : saved ? 'Check-in saved for today.'
+          : editable ? 'No check-in saved today.' : 'Check-ins are off.';
+        status.toggleAttribute('data-error', unavailable);
+        const showAnswers = saved && (relative || !editable);
+        byId('check-in-scale').hidden = !showAnswers;
         byId('check-in-scale').textContent = relative ? 'Compared with usual' : '1 (worst) to 5 (best)';
-        byId('check-in-answers').replaceChildren(...(saved ? checkInInputs.map(name => {
+        byId('check-in-answers').replaceChildren(...(showAnswers ? checkInInputs.map(name => {
           const label = name[0].toUpperCase() + name.slice(1);
           const answer = assessment.checkIn[name];
           return element('li', label + ' · ' + (relative ? relativeRatings[answer] : answer));
         }) : []));
+      }
+
+      async function submitCheckIn(event) {
+        event.preventDefault();
+        if (host.closed || refreshTodayIfDateChanged() || byId('check-in-submit').disabled) return;
+        const checkIn = checkInValues();
+        if (!checkInInputs.every(name => isRating(checkIn[name]))) return;
+        const draft = byId('check-in-draft');
+        const requestDraft = event.submitter === draft && !draft.disabled;
+        const date = deviceDay;
+        const tzOffset = new Date().getTimezoneOffset();
+        const day = dayRevision;
+        const current = () => !host.closed && !refreshTodayIfDateChanged() && dayRevision === day;
+        const status = byId('check-in-status');
+        savingCheckIn = true;
+        syncCheckInControls();
+        status.textContent = 'Saving your check-in…';
+        status.removeAttribute('data-error');
+        try {
+          // Always reconcile through Today, including after a lost receipt. Never retry the write.
+          const result = await host.request('tools/call', {
+            name: 'save_socius_today_check_in', arguments: { date, tzOffset, checkIn },
+          }).catch(() => null);
+          if (!current()) return;
+          if (result?._meta?.['mcp/www_authenticate']) {
+            status.textContent = 'Reconnect SociusFit in ChatGPT to save your check-in.';
+            status.toggleAttribute('data-error', true);
+            return;
+          }
+          status.textContent = 'Checking your saved ratings…';
+          const today = await loadToday(true, true);
+          if (!current() || !today) return;
+          if (!ratingsMatch(checkIn, savedRatings)) {
+            status.textContent = 'Could not confirm these ratings. Check your answers before saving again.';
+            status.toggleAttribute('data-error', true);
+            return;
+          }
+          const panel = byId('check-in-panel');
+          panel.open = false;
+          if (activeView === 'today') panel.querySelector('summary').focus();
+          if (!requestDraft) return;
+          const revision = today.assessment.revision;
+          const receipt = result?._meta?.savedCheckIn;
+          if ((receipt && (receipt.date !== date || (receipt.revision && receipt.revision !== revision)))
+            || draft.hidden || checkInForm.hidden || today.sessionDraftStatus !== 'missing'
+            || activeView !== 'today' || document.visibilityState !== 'visible'
+            || tzOffset !== new Date().getTimezoneOffset() || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(revision)) {
+            status.textContent += ' Review Today before requesting a draft in chat.';
+            return;
+          }
+          const response = await host.request('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: 'Draft today’s session. Use expectedLocalDate ' + date
+              + ' and browser tzOffset ' + tzOffset + ' minutes (JavaScript getTimezoneOffset). Pass expectedCheckInRevision '
+              + revision + ' unchanged to prepare_today_session_draft. Use save_today_session_draft to validate and save the session to Today.' }],
+          }).catch(() => null);
+          if (current()) status.textContent += response && typeof response === 'object' && !Array.isArray(response) && !response.isError
+            ? ' Draft requested in chat. Refresh Today after it saves.'
+            : ' Check chat before requesting the draft again.';
+        } finally {
+          if (dayRevision === day) {
+            savingCheckIn = false;
+            syncCheckInControls();
+          }
+        }
       }
 
       function renderTrainingSession(today) {
@@ -900,9 +1040,9 @@ ${mcpHostBridgeScript}
         void loadToday(true);
       }
 
-      async function loadToday(refresh = false) {
+      async function loadToday(refresh = false, confirmingCheckIn = false) {
         const retry = byId('retry');
-        if (retry.disabled || host.closed) return;
+        if (retry.disabled || host.closed || (savingCheckIn && !confirmingCheckIn)) return;
         const revision = dayRevision;
         todayReadRevision += 1;
         const refreshStatus = byId('today-refresh-status');
@@ -910,6 +1050,7 @@ ${mcpHostBridgeScript}
         refreshStatus.textContent = refresh ? 'Checking saved training…' : '';
         if (!refresh) byId('whoop-refresh-status').textContent = '';
         retry.disabled = true;
+        syncCheckInControls();
         byId('error-message').textContent = '';
         syncTodayVisibility();
         try {
@@ -942,11 +1083,13 @@ ${mcpHostBridgeScript}
           }
           render(result._meta.today, result._meta);
           lastTrainingReadAt = Date.now();
-          if (refresh) refreshStatus.textContent = 'Today refreshed.';
+          if (refresh) refreshStatus.textContent = confirmingCheckIn ? '' : 'Today refreshed.';
+          return result._meta.today;
         } catch {
           if (!host.closed && revision === dayRevision) showError('Could not load your saved training. Try again to reconnect to the view.');
         } finally {
           retry.disabled = false;
+          syncCheckInControls();
           byId('today-refresh').disabled = false;
           if (!host.closed && revision !== dayRevision) void loadToday();
           else syncTodayVisibility();
@@ -1027,6 +1170,11 @@ ${mcpHostBridgeScript}
         dayRevision += 1;
         byId('today-content').hidden = true;
         byId('today-date').hidden = true;
+        savingCheckIn = false;
+        savedRatings = null;
+        hadCheckIn = false;
+        checkInForm.reset();
+        checkInForm.hidden = true;
         byId('check-in-panel').open = false;
         byId('training-session').open = false;
         byId('accepted-plan-details').open = false;
@@ -1359,6 +1507,14 @@ ${mcpHostBridgeScript}
       byId('activity-refresh').addEventListener('click', loadActivity);
       byId('activity-retry').addEventListener('click', loadActivity);
 
+      checkInForm.addEventListener('change', () => {
+        const unchanged = ratingsMatch(checkInValues(), savedRatings);
+        byId('check-in-status').textContent = !unchanged ? 'Your changes are not saved.'
+          : hadCheckIn ? 'Check-in saved for today.' : 'No check-in saved today.';
+        byId('check-in-status').removeAttribute('data-error');
+        syncCheckInControls();
+      });
+      checkInForm.addEventListener('submit', submitCheckIn);
       byId('today-refresh').addEventListener('click', () => { if (!refreshTodayIfDateChanged()) void loadToday(true); });
       byId('retry').addEventListener('click', () => void loadToday());
       refreshTodayIfDateChanged();
