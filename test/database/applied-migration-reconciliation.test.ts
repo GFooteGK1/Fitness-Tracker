@@ -21,6 +21,7 @@ const newPending = [
   '20261209003416_preserve_whoop_cycle_energy_precision.sql',
   '20261210233500_chatgpt_nutrition_weigh_ins.sql',
   '20261220224700_linked_coaching_goal.sql',
+  '20261221151500_daily_programming.sql',
 ]
 // Offline comparison only. This never connects to a database or repairs history.
 function pending(local: string[], applied: { version: string; name: string }[]) {

@@ -3,7 +3,7 @@ import { formatUTCAsLocalDateWithOffset, isValidTimezoneOffset } from '../timezo
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject } from './coaching-context'
 import { stableStringify } from './rolling-weekly-contracts'
 import { sessionDraftHtml } from './session-draft-app-ui'
-import type { DailySessionDraftRead } from './daily-session-draft'
+import type { DailyDecision, DailySessionDraftRead } from './daily-session-draft'
 import type { DraftEvidenceResult } from './session-draft-evidence'
 
 const workflowVersion = 'today-session-draft-v4'
@@ -38,12 +38,16 @@ export const sessionDraftInstructions = ' For any request to recommend, draft, o
   + ' Confirm saving to Today only when save_today_session_draft returns savedToToday: true.'
 
 export const saveSessionDraftInstructions = ' When the athlete asks what to train today, requests a session for today, submits a confirmed Today check-in that requests a draft, or asks to edit today’s session, prepare in normal mode. The request authorizes saving to Today. If preparation returns a saved session and the athlete did not request a change, present that session. Use save_today_session_draft to validate, save and display a new or revised session. For an edit, start from the saved session and supply the athlete’s own relevant edit feedback without adding a reason they did not report. Use one draft tool per result. If the save is uncertain, say so and ask the athlete to check Today before retrying.'
+  + ' Saving a prescription is not acceptance. Present the session, then use accept_today_session only on explicit acceptance of that exact draftRevision. On reopen use prepare_today_session_draft to recover it. For an explicitly accepted daily workout, use create_workout with todaySession and the accepted revision. Never infer a link by date. Do not duplicate a scheduled completion. Map each reported event to its zero-based index across warmUp, mainWork, supportingWork, cooldown or null for extra work. Use one event per planned exercise with set_details for multiple sets. Include only stated skips. Never turn omitted work into skips or fill actuals from a plan.'
 
 function textProperties(fields: Record<string, number>) {
   return Object.fromEntries(Object.entries(fields).map(([key, maxLength]) => [key, { type: 'string', minLength: 1, maxLength }]))
 }
 
-const workSchema = { type: 'object', required: Object.keys(workFields), properties: textProperties(workFields), additionalProperties: false }
+const workSchema = { type: 'object', required: Object.keys(workFields), properties: {
+  ...textProperties(workFields),
+  dose: { type: 'string', minLength: 1, maxLength: 200, description: 'For fixed work use 3 x 5 at 100 lb, 5 reps, or 20 min. Keep ranges and variable prescriptions explicit.' },
+}, additionalProperties: false }
 const draftProperties = {
   ...textProperties(textFields),
   ...Object.fromEntries(phases.map(phase => [phase, {
@@ -95,6 +99,14 @@ export const showTodaySessionDraftTool = {
   _meta: { ui: { resourceUri: sessionDraftResource.uri, visibility: ['app', 'model'] } },
 } as const
 
+export const acceptTodaySessionTool = {
+  name: 'accept_today_session', title: 'Accept today’s prescription',
+  description: 'Only after the athlete explicitly accepts the displayed Today session. Copy draftRevision and date from the saved session. Saving or opening is not acceptance. This does not accept a week or log a workout.',
+  inputSchema: { type: 'object', additionalProperties: false, required: ['date', 'draftRevision', 'tzOffset'],
+    properties: { date: { type: 'string', format: 'date' }, draftRevision: { type: 'string', format: 'uuid' }, tzOffset: timezoneOffset } },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+} as const
+
 export const saveTodaySessionDraftTool = {
   ...showTodaySessionDraftTool,
   name: 'save_today_session_draft', title: 'Save today’s session draft',
@@ -105,7 +117,7 @@ export const saveTodaySessionDraftTool = {
   annotations: { ...readOnly, readOnlyHint: false },
 } as const
 
-type DraftWork = Record<keyof typeof workFields, string>
+export type DraftWork = Record<keyof typeof workFields, string>
 type SessionDraft = Record<keyof typeof textFields, string> & Record<typeof phases[number], DraftWork[]> & {
   dayType: typeof dayTypes[number]; planUse: typeof planUses[number]; sourceWorkoutIds: string[]
 }
@@ -170,7 +182,7 @@ export function sessionDraftSafetyBinding(restrictions: unknown, acceptedPlanId:
   return fingerprint({ restrictions, acceptedPlanId })
 }
 
-type ShownSessionDraft = Omit<SessionDraft, 'goalId' | 'sourceWorkoutIds'> & {
+export type ShownSessionDraft = Omit<SessionDraft, 'goalId' | 'sourceWorkoutIds'> & {
   date: string; goal: string; daySchedule: Evidence['daySchedule']; sourceDates: string[]; historyComplete: boolean
 }
 type EditFeedback = { text: string; recordedAt: string; draftRevision: string; previousDraftRevision: string | null }
@@ -221,6 +233,8 @@ export function readStoredSessionDraft(value: unknown, date: string, safetyBindi
 }
 
 type SessionDraftPersistence = {
+  decision: (date: string, revision: string) => Promise<DailyDecision>
+  accept: (date: string, revision: string) => Promise<void>
   read: (date: string, checkInRevision: string) => Promise<DailySessionDraftRead>
   save: (tzOffset: number, checkInRevision: string, baselineRevision: string | null, draft: StoredSessionDraft) => Promise<'saved' | 'stale' | 'unavailable'>
   confirm: (tzOffset: number, date: string, checkInRevision: string, expected: unknown) => Promise<boolean>
@@ -280,6 +294,7 @@ export function createSessionDraftTools(readEvidence: (tzOffset: number) => Prom
       daySchedule: evidence.daySchedule,
       warmUp, mainWork, supportingWork, cooldown, scaleWhen, stopWhen,
       sourceDates: [...new Set(sourceDates)].sort(), historyComplete: evidence.historyCoverage.complete }
+    let savedRevision = baseline?.revision
     let alreadySaved = false
     if (storage && checkInRevision && baseline) {
       const safetyBinding = sessionDraftSafetyBinding(evidence.requirements.training_constraints, evidence.acceptedSession.planId)
@@ -295,6 +310,10 @@ export function createSessionDraftTools(readEvidence: (tzOffset: number) => Prom
         const editFeedback = typeof feedback === 'string' ? [...baseline.editFeedback.slice(1 - maxFeedbackEntries), {
           text: feedback.trim(), recordedAt: new Date().toISOString(), draftRevision: revision, previousDraftRevision: baseline.revision,
         }] : baseline.editFeedback
+        if (baseline.revision && await storage.decision(date, baseline.revision) === 'accepted') {
+          throw new CoachingContextError(409, 'Already accepted. Report execution changes with the workout.')
+        }
+        savedRevision = revision
         const replacement = { date, safetyBinding, draft: sessionDraft, revision, editFeedback }
         const receipt = await storage.save(tzOffset, checkInRevision, baseline.revision, replacement)
         if (receipt === 'stale') throw new CoachingContextError(409, 'The saved check-in or Today session changed. Prepare it again before saving.')
@@ -307,6 +326,7 @@ export function createSessionDraftTools(readEvidence: (tzOffset: number) => Prom
     }
     return {
       structuredContent: { status: 'validated', workflowVersion, contextId: input.contextId, date, savedToToday: Boolean(storage),
+        ...(savedRevision ? { draftRevision: savedRevision } : {}),
         ...(typeof feedback === 'string' ? { editFeedbackLogged: true } : {}) },
       content: [{ type: 'text' as const, text: alreadySaved ? 'The SociusFit session is already saved in Today.'
         : storage ? 'The SociusFit session draft was saved in Today.' : 'This SociusFit session draft is an unsaved preview.' }],
@@ -314,7 +334,32 @@ export function createSessionDraftTools(readEvidence: (tzOffset: number) => Prom
     }
   }
 
+  async function accept(input: unknown, storage: SessionDraftPersistence) {
+    if (!exactObject(input, ['tzOffset', 'date', 'draftRevision']) || !validRevision(input.draftRevision)
+      || typeof input.date !== 'string') throw new CoachingContextError(400, 'Supply the date and exact saved Today revision.')
+    const offset = readOffset(input.tzOffset)
+    const { date, draftRevision } = input
+    if (formatUTCAsLocalDateWithOffset(new Date().toISOString(), offset) !== date) {
+      throw new CoachingContextError(409, 'Reopen Today for the current local date.')
+    }
+    const ready = await readEvidence(offset)
+    if (ready.status !== 'ready' || ready.evidence.date !== date || !ready.checkInRevision) {
+      throw new CoachingContextError(409, 'Check Today before accepting training.')
+    }
+    const current = await readBaseline(storage, date, ready.checkInRevision)
+    if (current.revision !== draftRevision || !await storage.confirm(offset, date, ready.checkInRevision, current.draft)) {
+      throw new CoachingContextError(409, 'Today changed. Review the current session before acceptance.')
+    }
+    await storage.accept(date, draftRevision)
+    if (await storage.decision(date, draftRevision) !== 'accepted') {
+      throw new CoachingContextError(503, 'Acceptance unconfirmed. Reopen the same Today session before retrying.')
+    }
+    const result = { date, draftRevision, decision: 'accepted' }
+    return { structuredContent: result, content: [{ type: 'text' as const, text: JSON.stringify(result) }] }
+  }
+
   return {
+    accept: persistence ? { call: (input: unknown) => accept(input, persistence) } : null,
     prepare: {
       async call(input: unknown) {
         const allowed = ['tzOffset', 'expectedLocalDate', 'expectedCheckInRevision', 'previewOnly']
@@ -349,7 +394,8 @@ export function createSessionDraftTools(readEvidence: (tzOffset: number) => Prom
           const current = baseline && readStoredSessionDraft(baseline.draft, evidence.date, binding)
           structuredContent = { status: result.status, evidence, workflowVersion,
             contextId: contextIdFor(evidence, checkInRevision, baseline ? { tzOffset, revision: baseline.revision } : undefined),
-            ...(current && current.status === 'saved' ? { savedSession: current.draft } : {}),
+            ...(current && current.status === 'saved' ? { savedSession: current.draft, draftRevision: baseline?.revision,
+              decision: persistence && baseline?.revision ? await persistence.decision(evidence.date, baseline.revision) : 'unavailable' } : {}),
           }
         }
         const text = JSON.stringify(structuredContent)

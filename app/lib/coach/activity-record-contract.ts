@@ -39,8 +39,14 @@ const item = object({ food: text(), portion: text(), protein: macro(9999), carbs
 const mealFields = { meal_timestamp: timestamp, meal_timing: nullable(enumeration('PRE_WORKOUT', 'POST_WORKOUT', 'BREAKFAST', 'LUNCH', 'DINNER', 'SNACK')),
   input_text: { type: 'string', maxLength: 5000 } as Schema, items: list(item, 50) }
 const identity = { entityId: uuid, expectedRevision: integer(2147483647, 1), requestId: uuid }
+export const dailyMappingSchema = object({
+  revision: uuid,
+  events: list(object({ plannedIndex: nullable(integer(19)), restSeconds: number(86400) }, ['plannedIndex'])),
+  skipped: list(integer(19), 20, 0),
+})
+export const standaloneWorkoutSchema = object({ requestId: uuid, record: object(workoutFields, ['workout_date', 'input_text', 'blocks']), provenance })
 export const activityToolSchemas = {
-  create_workout: object({ requestId: uuid, record: object(workoutFields, ['workout_date', 'input_text', 'blocks']), provenance }),
+  create_workout: object({ ...standaloneWorkoutSchema.properties, todaySession: dailyMappingSchema }, ['requestId', 'record', 'provenance']),
   amend_workout: object({ ...identity, changes: object({ ...workoutFields, readiness, setMeasurements: list(setMeasurement, 100), setRecordings: list(setRecording, 20) }, []), provenance }),
   create_meal: object({ requestId: uuid, record: object(mealFields, ['meal_timestamp', 'items']), provenance }),
   amend_meal: object({ ...identity, changes: object(mealFields, []), provenance }),
@@ -86,6 +92,18 @@ export function validateActivityToolInput(name: ActivityToolName, input: unknown
   if (record.items) for (const macro of ['protein', 'carbs', 'fat', 'calories']) {
     const total = record.items.reduce((sum: number, item: Record<string, number>) => sum + item[macro], 0)
     if (total > (macro === 'calories' ? 99999 : 9999)) throw new CoachingContextError(400, 'Meal total exceeds storage range')
+  }
+  if (value.todaySession) {
+    const { events, skipped } = value.todaySession
+    const indices = events.map((e: { plannedIndex: number | null }) => e.plannedIndex).filter((i: number | null) => i !== null)
+    const confirmed = [value.provenance.occurrence, value.provenance.fields.blocks, value.provenance.fields.quantities]
+      .every(field => field?.origin === 'athlete_reported' && ['athlete_confirmed', 'corrected'].includes(field.reviewState))
+    const count = record.blocks.flatMap((b: {segments: unknown[]}) => b.segments)
+      .flatMap((s: {events: unknown[]}) => s.events).length
+    if (!confirmed || new Set(indices).size !== indices.length || events.length !== count || new Set(skipped).size !== skipped.length
+        || events.some((e: {plannedIndex: number | null}) => skipped.includes(e.plannedIndex))) {
+      throw new CoachingContextError(400, 'Use confirmed actuals, one event per planned exercise with set_details for repeated sets, and distinct explicit skips.')
+    }
   }
   const ids: string[] = []
   for (const b of record.blocks ?? []) for (const segment of b.segments) for (const event of segment.events) {

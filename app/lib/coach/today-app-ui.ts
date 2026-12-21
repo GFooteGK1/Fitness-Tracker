@@ -337,6 +337,7 @@ ${nutritionStyles}
           <article id="saved-session-draft" aria-labelledby="saved-session-title" hidden>
             <p id="saved-session-kind" class="entry-state"></p>
             <h3 id="saved-session-title"></h3>
+            <p id="saved-session-decision" class="section-note" hidden></p>
             <p id="saved-session-change" class="section-note muted" hidden></p>
             <p id="saved-session-objective"></p>
             <p id="saved-session-adjustment" class="section-note"></p>
@@ -804,6 +805,10 @@ ${mcpHostBridgeScript}
         byId('training-session').hidden = !visible;
         byId('saved-session-draft').hidden = !visible;
         byId('saved-session-kind').textContent = visible ? kinds[draft.dayType] : '';
+        setNote('saved-session-decision', !visible ? null
+          : today.sessionDecision === 'accepted' ? (draft.dayType === 'rest' ? 'Rest day accepted.' : 'Accepted. Report your actual work in chat.')
+          : today.sessionDecision === 'pending' ? 'Tell chat to accept this session or request a change.'
+          : today.sessionDecision === 'unavailable' ? 'Acceptance status unavailable.' : null);
         setNote('saved-session-change', visible && today.sessionSaveKind === 'first' ? 'Saved without edits'
           : visible && today.sessionSaveKind === 'revised' ? 'Revised after feedback' : null);
         const fields = { title: 'title', objective: 'objective', adjustment: 'checkInAdjustment', scale: 'scaleWhen',

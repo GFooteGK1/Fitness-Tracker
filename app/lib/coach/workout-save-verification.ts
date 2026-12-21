@@ -30,6 +30,7 @@ export async function verifyWorkoutSave(db: SupabaseClient, owner: string, input
     const provenance = { schemaVersion: 1, occurrence: input.provenance.occurrence,
       fields: { ...captureProvenance('workout', 'legacy_unknown').fields, ...input.provenance.fields } }
     const expected = { sourceItemId: 'activity:0', kind: 'workout', ...normalized, provenance,
+      ...(input.todaySession ? { response: { todaySession: input.todaySession } } : {}),
       inputMethod: 'manual', eventAt: date, eventPrecision: 'date' }
     if (!equal(request.frozen_items, [expected])) return 'unverified'
 

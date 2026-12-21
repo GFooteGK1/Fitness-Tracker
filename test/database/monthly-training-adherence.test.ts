@@ -190,7 +190,9 @@ it('reports carried sessions and actual resistance work through MCP and isolates
           ]),
         },
       } })
-      expect(calls).toEqual([])
+      expect(calls).toEqual(['read_daily_programming'])
+      // The pre-upgrade fixture still reports the reviewed week without inventing daily coverage.
+      expect(response.structuredContent).toMatchObject({ review: { dailyProgramming: { status: 'unavailable' } } })
       expect(JSON.stringify(response)).not.toContain(reportId)
       expect(JSON.stringify(response)).not.toContain(owner)
 

@@ -29,6 +29,20 @@ export async function readDailySessionDraft(db: SupabaseClient, owner: string, d
   }
 }
 
+export type DailyDecision = 'accepted' | 'pending' | 'unavailable'
+
+export async function readDailyDecision(db: SupabaseClient, owner: string, date: string, revision: string): Promise<DailyDecision> {
+  try {
+    const { data, error } = await db.from('daily_acceptances').select('user_id,local_date,revision')
+      .eq('user_id', owner).eq('local_date', date).limit(2)
+    if (error || !Array.isArray(data) || data.length > 1) return 'unavailable'
+    if (!data.length) return 'pending'
+    return data[0].user_id === owner && data[0].local_date === date && data[0].revision === revision ? 'accepted' : 'unavailable'
+  } catch {
+    return 'unavailable'
+  }
+}
+
 /** Update only the check-in and draft revisions used when validating this draft. */
 export async function saveDailySessionDraft(db: SupabaseClient, owner: string, date: string, revision: string,
   baselineRevision: string | null, draft: unknown): Promise<'saved' | 'stale' | 'unavailable'> {

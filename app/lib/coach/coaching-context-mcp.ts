@@ -9,6 +9,7 @@ import { isSupervisedProgrammingEnabled } from './supervised-programming-capabil
 import { correctLinkedCoachingGoalTool, createCorrectLinkedCoachingGoalTool, linkedCoachingGoalInstructions } from './linked-coaching-goal-tool'
 import { coachingReferenceTool, createCoachingReferenceTool } from './coaching-reference-tool'
 import { coachingProfileTool, coachingRequirementInstructions, createCoachingRequirementTools, saveCoachingRequirementTool } from './coaching-requirement-tools'
+import { standaloneWorkoutSchema } from './activity-record-contract'
 import { activityRecordTools, createActivityRecordTool } from './activity-record-tools'
 import { createNutritionTrendsTool, nutritionTrendsTool } from './nutrition-trends-tool'
 import { createMonthlyTrainingReviewTool, monthlyTrainingReviewTool } from './monthly-training-review-tool'
@@ -20,10 +21,10 @@ import { createSociusTrainingProgressTool, sociusTrainingProgressTool } from './
 import { createWorkoutTodayReader } from './workout-today-app'
 import { createOwnedTodayRecoveryReader, createOwnedWorkoutRecoveryReader } from './recovery-today-app'
 import { createSessionDraftEvidenceReader } from './session-draft-evidence'
-import { createSessionDraftTools, legacySessionDraftResourceUris, prepareTodaySessionDraftTool, saveSessionDraftInstructions, saveTodaySessionDraftTool, sessionDraftInstructions, sessionDraftResource, sessionDraftResourceContents, showTodaySessionDraftTool } from './session-draft-tools'
+import { acceptTodaySessionTool, createSessionDraftTools, legacySessionDraftResourceUris, prepareTodaySessionDraftTool, saveSessionDraftInstructions, saveTodaySessionDraftTool, sessionDraftInstructions, sessionDraftResource, sessionDraftResourceContents, showTodaySessionDraftTool } from './session-draft-tools'
 import { confirmSociusNutritionChangeTool, createNutritionChangeTools, previewSociusNutritionChangeTool } from './nutrition-change-tools'
 import { legacyNutritionWriteResourceUri, nutritionWriteResource, nutritionWriteResourceContents } from './nutrition-write-card'
-import { readDailySessionDraft, saveDailySessionDraft } from './daily-session-draft'
+import { readDailyDecision, readDailySessionDraft, saveDailySessionDraft } from './daily-session-draft'
 import { createSociusProjectFeedbackDraftTool, draftSociusProjectFeedbackTool } from './project-feedback-tool'
 
 /** One owner-bound server instance per authenticated request/session. No listener,
@@ -59,6 +60,10 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     const { db, owner } = await authorizeDraftStorage()
     return readDailySessionDraft(db, owner, date, revision)
   }
+  const decision = async (date: string, revision: string) => {
+    const { db, owner } = await authorizeDraftStorage()
+    return readDailyDecision(db, owner, date, revision)
+  }
   const today = readTodayWorkout ? createSociusTodayTool(createOwnedTodayContextReader(authorize, policy), {
     activityEnabled,
     nutritionEnabled: activityEnabled,
@@ -68,23 +73,34 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     readWorkoutRecovery: createOwnedWorkoutRecoveryReader(authorize, policy),
     readTodayRecovery: createOwnedTodayRecoveryReader(authorize, policy),
     readSessionDraft,
+    readDecision: saveCheckIn && createDraftStorageClient ? decision : undefined,
   }) : null
   const activity = activityEnabled ? createSociusActivityTool(history, writesEnabled) : null
   const nutrition = activityEnabled ? createSociusNutritionTool(authorize, policy) : null
   const trainingProgress = activityEnabled ? createSociusTrainingProgressTool(authorize, policy) : null
   const sessionDraft = today ? createSessionDraftTools(createSessionDraftEvidenceReader(authorize, policy), saveCheckIn && createDraftStorageClient
-    ? { read: readSessionDraft, async save(tzOffset, revision, baselineRevision, draft) {
-        const { owner } = await authorizeDraftStorage()
-        if (draft.date !== formatUTCAsLocalDateWithOffset(new Date().toISOString(), tzOffset)) {
-          throw new CoachingContextError(409, 'The local date changed. Open Today for the current date.')
-        }
-        try {
-          return await saveDailySessionDraft(createDraftStorageClient(), owner, draft.date, revision, baselineRevision, draft)
-        } catch {
-          return 'unavailable'
-        }
-      }, confirm: (tzOffset, date, revision, expected) => today.confirmSessionDraft(tzOffset, date, revision, expected).catch(() => false),
-    }
+    ? { read: readSessionDraft,
+        decision,
+        async accept(date, revision) {
+          const { owner } = await authorizeDraftStorage()
+          const { error } = await createDraftStorageClient().rpc('accept_daily_prescription', {
+            p_owner: owner, p_date: date, p_revision: revision,
+          })
+          if (error) throw new CoachingContextError(409, 'Could not confirm acceptance. Review the current Today revision before retrying.')
+        },
+        async save(tzOffset, revision, baselineRevision, draft) {
+          const { owner } = await authorizeDraftStorage()
+          if (draft.date !== formatUTCAsLocalDateWithOffset(new Date().toISOString(), tzOffset)) {
+            throw new CoachingContextError(409, 'The local date changed. Open Today for the current date.')
+          }
+          try {
+            return await saveDailySessionDraft(createDraftStorageClient(), owner, draft.date, revision, baselineRevision, draft)
+          } catch {
+            return 'unavailable'
+          }
+        },
+        confirm: (tzOffset, date, revision, expected) => today.confirmSessionDraft(tzOffset, date, revision, expected).catch(() => false),
+      }
     : undefined) : null
   const nutritionSigningKey = process.env.SOCIUS_MCP_NUTRITION_PROPOSAL_KEY
   const nutritionChanges = nutrition && writesEnabled && process.env.SOCIUS_MCP_NUTRITION_WRITES_ENABLED === 'true'
@@ -115,8 +131,11 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       ...(coachingRequirements ? [coachingProfileTool, saveCoachingRequirementTool] : []),
       ...(linkedGoal ? [correctLinkedCoachingGoalTool] : []),
       ...reviewed,
+      ...(sessionDraft?.accept ? [acceptTodaySessionTool] : []),
       ...(sessionDraft ? [prepareTodaySessionDraftTool] : []), ...(feedbackDraft ? [draftSociusProjectFeedbackTool] : []), ...activities].map(descriptor => (
-      { ...descriptor, securitySchemes, _meta: { securitySchemes } }
+      { ...descriptor, ...(descriptor.name === 'create_workout' ? sessionDraft?.accept
+        ? { description: descriptor.description + ' For a confirmed accepted Today workout include todaySession with revision, ordered event mappings and explicit skipped indices. Omit todaySession for standalone history.' }
+        : { inputSchema: standaloneWorkoutSchema } : {}), securitySchemes, _meta: { securitySchemes } }
     ))
     const apps = today ? [sociusTodayTool, ...(saveCheckIn ? [startSociusMorningCheckInTool, saveSociusTodayCheckInTool] : []),
       ...(activity ? [sociusActivityTool, sociusNutritionTool, sociusTrainingProgressTool] : []), ...(sessionDraft ? [showTodaySessionDraftTool] : []),
@@ -148,6 +167,9 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
   server.setRequestHandler(CallToolRequestSchema, async request => {
     const { name } = request.params
     const record = activities.find(descriptor => descriptor.name === name)
+    if (name === 'create_workout' && request.params.arguments?.todaySession && !sessionDraft?.accept) {
+      throw new McpError(ErrorCode.InvalidParams, 'Today session linking is unavailable')
+    }
     const training = reviewed.find(descriptor => descriptor.name === name)
     const selected = {
       [coachingContextTool.name]: tool,
@@ -169,6 +191,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       [sociusTrainingProgressTool.name]: trainingProgress,
       [prepareTodaySessionDraftTool.name]: sessionDraft?.prepare,
       [showTodaySessionDraftTool.name]: sessionDraft?.show,
+      [acceptTodaySessionTool.name]: sessionDraft?.accept,
       [saveTodaySessionDraftTool.name]: sessionDraft?.save,
     }
     const handler = Object.hasOwn(selected, name) ? selected[name as keyof typeof selected]

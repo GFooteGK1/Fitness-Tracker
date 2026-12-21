@@ -2,12 +2,13 @@ import { formatUTCAsLocalDateInZone, getZonedDateWindow } from '../timezone-util
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CoachingContextError, contextObject } from './coaching-context'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
+import { readDailyProgramming } from './daily-programming-review'
 import { readMonthlyTrainingAdherence } from './monthly-training-adherence'
 import { readMonthlyTrainingExposure } from './monthly-training-exposure'
 
 export const monthlyTrainingReviewTool = {
   name: 'get_monthly_training_review',
-  description: 'Review a local calendar month of the authenticated athlete’s saved training. Report accepted-program session follow-through first, then logged resistance sets and reps by muscle and week. The research comparison is a low-volume hypertrophy reference. Personal maintenance and improvement require comparable outcome evidence. Preserve missing and partial coverage. Use the athlete’s known IANA timezone or ask for it.',
+  description: 'Review a local calendar month of the authenticated athlete’s saved training. Report daily prescription decisions, linked completion and differences separately from accepted-week follow-through, then logged resistance sets and reps by muscle and week. The research comparison is a low-volume hypertrophy reference. Personal maintenance and improvement require comparable outcome evidence. Preserve missing and partial coverage. Use the athlete’s known IANA timezone or ask for it.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -55,21 +56,24 @@ export function parseMonthlyTrainingReviewWindow(input: unknown, readAt: string)
 export async function readMonthlyTrainingReview(db: SupabaseClient, ownerId: string,
   window: ReturnType<typeof parseMonthlyTrainingReviewWindow>, readAt: string) {
   const { startDate, endDate, observedThroughDate, timezone, localToday } = window
-  const [adherence, resistanceExposure] = await Promise.all([
+  const [adherence, resistanceExposure, dailyProgramming] = await Promise.all([
     readMonthlyTrainingAdherence(db, ownerId, startDate, endDate, observedThroughDate, timezone, localToday, readAt),
     readMonthlyTrainingExposure(db, ownerId, startDate, endDate, observedThroughDate, localToday, readAt),
+    readDailyProgramming(db, ownerId, startDate, observedThroughDate, readAt),
   ])
   return {
     schemaVersion: 1,
     readAt,
     window,
     adherence,
+    dailyProgramming,
     resistanceExposure,
     // A reference alone proves neither measurement method nor a dated follow-up.
     goalOutcomes: { status: 'not_assessed', improvement: null,
       reason: adherence.baselineLink === 'none_in_verified_schedule' ? 'no_linked_baseline'
         : adherence.baselineLink === 'unknown' ? 'goal_binding_unavailable' : 'comparable_observations_not_read' },
     interpretations: {
+      dailyProgramming: 'Decisions use presented Today days. Linked coverage uses accepted non-rest days. Keep reviewed weeks separate. Reported means evidence exists, not exact compliance. Missing quantities, unreported work and pre-journal days are unknown. Corrected mappings require review.',
       adherence: 'Linked workouts establish session follow-through only. Reviewed sets compare reported bilateral fixed-rep working sets at prescribed set numbers in linked v3 sessions without optional tails. Extra sets and intensity are outside this comparison. Unreported work is unknown.',
       exposure: 'Report counted totals once. Do not sum muscle rows. Keep partial weeks visible. For coverage.notCounted show the date, “logged, not counted yet” and the reason. Missing evidence is unknown, never zero.',
       outcomes: 'Improvement requires dated baseline and follow-up results with the same goal, protocol, unit and method. Keep jump and sprint measurements from different or unknown methods separate. Never infer progress from exposure or completion.',

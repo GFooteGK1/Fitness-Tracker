@@ -90,6 +90,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
   supportsRecordsLink?: boolean
   draftSavingEnabled?: boolean
   savedDraft?: typeof recoveryDraft
+  sessionDecision?: string
   sessionSaveKind?: string
   draftResponse?: 'reject' | 'error_result' | 'uncertain'
   hostContext?: Record<string, unknown>
@@ -160,6 +161,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
       const session = options.draftSavingEnabled ? {
         sessionDraftStatus: draftHeld ? 'held' : checkIn && draft ? 'saved' : 'missing',
         sessionDraft: !draftHeld && checkIn ? draft : undefined,
+        sessionDecision: options.sessionDecision,
         sessionSaveKind: options.sessionSaveKind,
       } : {}
       const legacy = todayDate === date && options.savedRelativeCheckIn
@@ -591,6 +593,14 @@ describe('SociusFit dashboard', () => {
     element('retry').click()
     await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
   })
+
+  it.each([['pending', 'Tell chat to accept'], ['accepted', 'Report your actual work']])(
+    'shows the %s daily decision and next action', async (sessionDecision, copy) => {
+      const { element } = mountWidget(initialRecommendation, todayClock(), {
+        savedCheckIn: usualCheckIn, savedDraft: recoveryDraft, draftSavingEnabled: true, sessionDecision,
+      })
+      await vi.waitFor(() => expect(element('saved-session-decision').textContent).toContain(copy))
+    })
 
   it.each([['first', 'Saved without edits'], ['revised', 'Revised after feedback'], ['unknown', ''], [undefined, '']] as const)(
     'shows only known save status %s for a visible session', async (sessionSaveKind, label) => {

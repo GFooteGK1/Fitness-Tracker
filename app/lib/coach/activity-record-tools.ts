@@ -13,7 +13,7 @@ import { normalizeMealTiming } from '../nutrition/meal-timing'
 import { patchSetMeasurements, patchSetRecordings } from './activity-measurement-patch'
 
 const descriptions: Record<ActivityToolName, string> = {
-  create_workout: 'Save one athlete-reported completed workout, independently of accepted programming. Requires explicit owner intent. Supply typed performed facts and provenance including occurrence, blocks and quantities. Socius calls no model. For explicit working sets and warm-ups use separate STRENGTH blocks titled “Working sets” and “Warm-up”. For a ladder use one performed.set_details entry per set with stable UUID, reps and stated load. Keep ladder-wide RPE in notes, never as per-set or session RPE. Missing amounts are omitted/null, never inferred. Reuse the same requestId and exact arguments after uncertainty.',
+  create_workout: 'Save one athlete-reported completed workout. Standalone logs are independent of accepted programming. Requires explicit owner intent. Supply typed performed facts and provenance including occurrence, blocks and quantities. Socius calls no model. For explicit working sets and warm-ups use separate STRENGTH blocks titled “Working sets” and “Warm-up”. For a ladder use one performed.set_details entry per set with stable UUID, reps and stated load. Keep ladder-wide RPE in notes, never as per-set or session RPE. Missing amounts are omitted/null, never inferred. Reuse the same requestId and exact arguments after uncertainty.',
   amend_workout: 'Correct an owned workout by stable entityId and expectedRevision from get_activity_record. Read exact performed sets/set_details indices first. setMeasurements replaces five explicit scalar velocity leaves with per-leaf provenance. setRecordings attaches bounded ordered QWIK source phases under velocity.recording, preserving existing scalar summaries and surrounding JSON. Supply expectedRecording=null for first attachment or its prior fileSha256/sourceSetId for explicit replacement. Imported values remain unverified; retain original file externally by hash/reference, never send raw traces. Reusing a source at another set or under a new request without explicit replacement rejects. Derived analysis stays separate. notes replaces notes; blocks replaces supported blocks in full; readiness replaces first-block readiness. Plans are untouched. Retry the same requestId and exact arguments.',
   create_meal: 'Save one consumed meal with explicit owner intent. Keep stated calories and include the athlete’s meal label in input_text. Macros are grams and kcal per item; totals are computed. Missing macros reject without saving; never invent zero. Model estimates keep origin=model_estimated even if user confirmed. This performs no photo analysis, storage or paid model call. After an uncertain outcome, check get_activity_write_status and retry only with the original requestId and exact arguments.',
   amend_meal: 'Correct an owned meal by stable entityId and expectedRevision. items replaces the full item list and recomputes totals. Preserve estimate origins and distinguish composition review from occurrence. Goals/targets are untouched. Reuse requestId and exact arguments for retries.',
@@ -244,7 +244,15 @@ async function write(db: SupabaseClient, owner: string, name: ActivityToolName, 
   }
   let receipt: CaptureReceipt
   if (create) {
+    if (input.todaySession) {
+      const { data, error } = await db.from('daily_acceptances').select('user_id,local_date,revision')
+        .eq('user_id', owner).eq('local_date', changes.workout_date).eq('revision', input.todaySession.revision).maybeSingle()
+      if (error || !data || data.user_id !== owner || data.local_date !== changes.workout_date || data.revision !== input.todaySession.revision) {
+        throw new CoachingContextError(409, 'No verified acceptance for this workout and revision. Check Today. Do not save a duplicate.')
+      }
+    }
     const items = await measure('freeze', () => freezeCapture(db, ledger.id, [{ sourceItemId: 'activity:0', kind, ...normalized, provenance,
+      ...(input.todaySession ? { response: { todaySession: input.todaySession } } : {}),
       inputMethod: 'manual', eventAt: kind === 'meal' ? changes.meal_timestamp : changes.workout_date,
       eventPrecision: kind === 'meal' ? 'timestamp' : 'date' }])).catch((error: unknown) => {
       if (kind === 'meal' && ledger.frozen_items && error instanceof CaptureError && error.code === '22023') {
@@ -297,6 +305,13 @@ export function createActivityRecordTool(authorize: AuthorizeContextRequest, pol
         : name === 'get_activity_write_status' ? await status(db, principal.subject, input.requestId)
           : await write(db, principal.subject, name, input, measure)
       outcome = 'saved'
+      if (input.todaySession) {
+        const { data, error } = await db.from('daily_completions').select('user_id,revision,workout_id')
+          .eq('user_id', principal.subject).eq('revision', input.todaySession.revision).maybeSingle()
+        if (error || data?.user_id !== principal.subject || data.revision !== input.todaySession.revision
+          || !('receipt' in result) || data.workout_id !== result.receipt.entityId) fail(undefined)
+        Object.assign(result, { linkedTodayRevision: input.todaySession.revision })
+      }
       return { structuredContent: { activity: result }, content: [{ type: 'text' as const, text: JSON.stringify({ activity: result }) }], isError: false }
     } catch (error) {
       const mapped = error instanceof CoachingContextError ? error
