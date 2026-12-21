@@ -40,11 +40,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v21.html',
   'ui://socius/today-v22.html',
   'ui://socius/today-v23.html',
+  'ui://socius/today-v24.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT caches by URI. v24 adds current week, combined history and monthly progress.
-  uri: 'ui://socius/today-v24.html',
+  // ChatGPT caches by URI. v25 restores the morning check-in form.
+  uri: 'ui://socius/today-v25.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -65,7 +66,7 @@ const todayIcons = [
 export const sociusTodayTool = {
   name: 'open_socius_today',
   title: 'SociusFit',
-  description: 'Open the private SociusFit Today dashboard for today’s accepted schedule, saved check-in, session draft and recovery.',
+  description: 'Open the private SociusFit Today dashboard for today’s accepted schedule, morning check-in, session draft and recovery.',
   icons: todayIcons,
   inputSchema: {
     type: 'object',
