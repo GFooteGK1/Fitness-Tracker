@@ -434,6 +434,8 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       const navigation = widget.getByRole('navigation', { name: 'SociusFit views' })
       const buttons = navigation.getByRole('button')
       await expect(buttons).toHaveText(['Today', 'History', 'Nutrition'])
+      // A wider fallback font can make Nutrition wider than one third of the safe area.
+      await buttons.last().evaluate(button => { button.style.letterSpacing = '.11em' })
 
       const { row, targets } = await navigation.evaluate(element => ({
         row: element.getBoundingClientRect().toJSON(),

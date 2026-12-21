@@ -239,8 +239,8 @@ ${sociusCardStyles}
 ${activityStyles}
 ${trainingProgressStyles}
     @media (max-width: 23rem) {
-      .view-switch { gap: .35rem; flex-wrap: wrap; }
-      .view-switch button { padding-inline: .35rem; }
+      .view-switch { gap: .25rem; flex-wrap: wrap; }
+      .view-switch button { padding-inline: .125rem; }
     }
     @media (max-height: 38rem) {
       #dashboard-scroll { --page-top-gutter: .5rem; }
