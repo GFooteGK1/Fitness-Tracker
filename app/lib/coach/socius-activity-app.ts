@@ -3,9 +3,9 @@ import { sociusActivityHtml } from './activity-app-ui'
 import { CoachingContextError, contextObject } from './coaching-context'
 import type { EvidenceQuantity } from './performed-dose-evidence'
 
-export const legacySociusActivityResourceUri = 'ui://socius/activity.html'
+export const legacySociusActivityResourceUris: readonly string[] = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 export const sociusActivityResource = {
-  uri: 'ui://socius/activity-v2.html',
+  uri: 'ui://socius/activity-v3.html',
   name: 'SociusFit Activity',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -63,7 +63,21 @@ function statusFor(domain: { status: string; retrievalComplete: boolean }) {
   return domain.status === 'no_records' ? 'no_records' : 'available'
 }
 
-export function createSociusActivityTool(historyTool: ActivityHistoryTool) {
+function sourceLabel(method: unknown) {
+  switch (method) {
+    case 'manual': return 'Manual entry'
+    case 'voice': return 'Voice entry'
+    case 'photo': return 'Photo entry'
+    case 'template': return 'Template'
+    case 'catalog': return 'Catalog'
+    case 'coach': return 'Coach'
+    case 'program': return 'Program'
+    case 'text': return 'Text entry'
+    default: return 'Source unavailable'
+  }
+}
+
+export function createSociusActivityTool(historyTool: ActivityHistoryTool, writesEnabled = false) {
   return {
     async call(input: unknown) {
       if (!contextObject(input) || Object.keys(input).some(key => key !== 'date' && key !== 'timezone')
@@ -81,9 +95,10 @@ export function createSociusActivityTool(historyTool: ActivityHistoryTool) {
       const activity = {
         date: window.startDate,
         timezone: window.timezone,
+        corrections: { meals: writesEnabled, workouts: writesEnabled && process.env.SOCIUS_MCP_ACTIVITY_CORRECTIONS_V2_ENABLED === 'true' },
         workouts: {
           status: statusFor(workouts),
-          entries: workouts.occurrences.map(({ details, revision }) => {
+          entries: workouts.occurrences.map(({ details, revision, source }) => {
             const performed = details.records.filter(record => record.completionState !== 'explicitly_not_completed')
             const rows = performed.slice(0, 5).flatMap(record => {
               const { quantities } = record
@@ -105,7 +120,7 @@ export function createSociusActivityTool(historyTool: ActivityHistoryTool) {
             })
             if (performed.length > 5) rows.push(`+${performed.length - 5} more saved movement entries`)
             if (details.status !== 'available' || !rows.length) rows.push('Some workout details are unavailable.')
-            return { label: 'Saved workout', revision, details: rows }
+            return { label: 'Saved workout', revision, sourceLabel: sourceLabel(source.inputMethod), details: rows }
           }),
         },
         meals: {
@@ -119,7 +134,7 @@ export function createSociusActivityTool(historyTool: ActivityHistoryTool) {
               const basis = source.macros?.origin === 'model_estimated' ? 'estimated' : 'recorded'
               details.push(`${macros.calories} kcal ${basis}`)
             }
-            return { label, revision, details }
+            return { label, revision, sourceLabel: sourceLabel(source.inputMethod), details }
           }),
         },
       }

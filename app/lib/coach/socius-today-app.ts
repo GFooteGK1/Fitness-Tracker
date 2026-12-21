@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { formatUTCAsLocalDateWithOffset, isValidTimezoneOffset } from '../timezone-utils'
+import { formatUTCAsLocalDateWithOffset, isValidTimezoneOffset, localDateToUTCStart } from '../timezone-utils'
 import { COACHING_CONTEXT_MAX_CHARACTERS, CoachingContextError, contextObject, type ContextRow } from './coaching-context'
 import type { readTodayContext } from './coaching-context-server'
 import { assertVerifiedContextPrincipal, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
@@ -13,6 +13,7 @@ import { projectSessionDraftRequirement } from './session-draft-evidence'
 import { readStoredSessionDraft, sessionDraftSafetyBinding, sessionSaveKind } from './session-draft-tools'
 import { stableStringify } from './rolling-weekly-contracts'
 import { sociusTodayHtml } from './today-app-ui'
+import { projectScheduledSession } from './today-workout-recommendation'
 import { trainingRecordsOrigin } from './training-progress-app-ui'
 import type { createWorkoutTodayReader } from './workout-today-app'
 
@@ -38,11 +39,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v20.html',
   'ui://socius/today-v21.html',
   'ui://socius/today-v22.html',
+  'ui://socius/today-v23.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT caches by URI. v23 replaces the v22 entry form with the schedule reader.
-  uri: 'ui://socius/today-v23.html',
+  // ChatGPT caches by URI. v24 adds current week, combined history and monthly progress.
+  uri: 'ui://socius/today-v24.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -232,6 +234,33 @@ export function projectTodaySchedule({ acceptedProgramming, localDate, gaps, com
   return { status, programTitle } as const
 }
 
+function projectCurrentWeek(context: CoachingContext, schedule: ReturnType<typeof projectTodaySchedule>) {
+  const { acceptedProgramming, acceptedSessions, localDate, completedWorkoutIds } = context
+  const window = acceptedProgramming?.scheduleWindow
+  if (schedule.status === 'none') return { status: 'none' } as const
+  // Only a full Monday–Sunday schedule verified against the accepted plan establishes rest.
+  if (!window || localDate < window.startsOn || localDate > window.endsOn || schedule.status === 'unavailable') {
+    return { status: 'unavailable' } as const
+  }
+  const start = Date.parse(localDateToUTCStart(window.startsOn, 0))
+  const days = []
+  for (let index = 0; index < 7; index++) {
+    const date = formatUTCAsLocalDateWithOffset(new Date(start + index * 86_400_000).toISOString(), 0)
+    const row = acceptedSessions.find(session => session.scheduled_date === date)
+    if (!row) {
+      days.push({ date, status: 'rest' } as const)
+      continue
+    }
+    const session = projectScheduledSession(row)
+    if (!session) return { status: 'unavailable' } as const
+    const status = session.status === 'completed'
+      && (typeof row.completed_workout_id !== 'string' || !completedWorkoutIds.includes(row.completed_workout_id))
+      ? 'unverified' : session.status
+    days.push({ date, ...session, status } as const)
+  }
+  return { status: 'accepted', ...window, days } as const
+}
+
 function projectToday(context: CoachingContext, workout: WorkoutToday, pairedRecovery: WorkoutRecovery) {
   const { lastWorkout, workoutEvidence } = workout
   // Match foreground comparisons to the displayed revision without exposing its workout ID.
@@ -250,6 +279,7 @@ function projectToday(context: CoachingContext, workout: WorkoutToday, pairedRec
     date: context.localDate,
     readAt: context.readCompletedAt,
     schedule,
+    currentWeek: projectCurrentWeek(context, schedule),
     workoutRecommendation,
     lastWorkout,
     workoutRecoveryKey,

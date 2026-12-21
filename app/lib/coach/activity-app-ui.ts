@@ -2,7 +2,7 @@ import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 
 export const activityStyles = String.raw`
     .view-switch { display: flex; flex-wrap: nowrap; gap: .5rem; margin-top: .85rem; }
-    .view-switch > button { white-space: nowrap; }
+    .view-switch > button { flex: 1; white-space: nowrap; max-width: 10rem; }
     .view-switch button[aria-pressed="false"] {
       color: var(--foreground);
       background: var(--surface);
@@ -26,22 +26,19 @@ export const activityStyles = String.raw`
     #activity-card .entry :is(h3, h4) { margin-bottom: .25rem; }
     .activity-columns { display: grid; gap: 1rem; }
     .activity-columns > section { min-width: 0; }
-    .activity-detail { color: var(--muted); }
+    .activity-detail { color: var(--muted); padding-block: .35rem; }
+    .activity-record summary { min-height: 44px; cursor: pointer; touch-action: manipulation; }
+    .activity-record summary::marker { color: var(--accent); }
+    .activity-record summary strong { font-size: 1rem; }
+    .activity-record summary span { display: block; margin-top: .2rem; }
+    .activity-record p { margin-top: .4rem; }
+    .activity-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+    #activity-card [data-correct] { margin-top: .75rem; }
+    #activity-card [role="status"]:not(:empty) { margin-top: .5rem; }
+    #training-progress.socius-card { border-top: 1px solid var(--line); }
     @media (min-width: 38rem) {
       .activity-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
-`
-
-const activityWorkoutEntries = String.raw`          <p id="activity-workouts-note" class="muted section-note" hidden></p>
-          <ul id="activity-workouts"></ul>`
-
-export const trainingHistoryCardMarkup = String.raw`
-    <details id="activity-card" class="socius-card" open hidden>
-      <summary><h2><time id="activity-card-date"></time></h2></summary>
-      <div class="socius-card-body">
-${activityWorkoutEntries}
-      </div>
-    </details>
 `
 
 export const activityCardMarkup = String.raw`
@@ -50,7 +47,8 @@ export const activityCardMarkup = String.raw`
       <div class="socius-card-body activity-columns">
         <section aria-labelledby="activity-workouts-title">
           <h3 id="activity-workouts-title">Workouts</h3>
-${activityWorkoutEntries}
+          <p id="activity-workouts-note" class="muted section-note" hidden></p>
+          <ul id="activity-workouts"></ul>
         </section>
         <section aria-labelledby="activity-meals-title">
           <h3 id="activity-meals-title">Meals</h3>
@@ -63,14 +61,14 @@ ${activityWorkoutEntries}
 `
 
 export const activityRendererScript = String.raw`
-      function renderActivity(activity, domains = ['workouts', 'meals']) {
+      function renderActivity(activity, onCorrect) {
         if (!activity || typeof activity.date !== 'string' || typeof activity.timezone !== 'string') {
           throw new Error('Activity result missing');
         }
         const date = new Date(activity.date + 'T12:00:00Z');
         if (!Number.isFinite(date.getTime())) throw new Error('Activity date missing');
 
-        for (const domain of domains) {
+        for (const domain of ['workouts', 'meals']) {
           const records = activity[domain];
           if (!records || !Array.isArray(records.entries)
             || !['available', 'partial', 'no_records', 'unavailable'].includes(records.status)) {
@@ -88,32 +86,56 @@ export const activityRendererScript = String.raw`
           const entries = records.entries.map(entry => {
             const item = document.createElement('li');
             item.className = 'entry';
-            const title = document.createElement(domains.length === 1 ? 'h3' : 'h4');
+            const record = document.createElement('details');
+            record.className = 'activity-record';
+            const summary = document.createElement('summary');
+            const title = document.createElement('strong');
             title.textContent = entry.label;
-            item.append(title);
-            if (Number.isInteger(entry.revision) && entry.revision > 1) {
-              const correction = document.createElement('p');
-              correction.className = 'entry-state';
-              correction.textContent = 'Revised';
-              item.append(correction);
-            }
+            summary.append(title);
             if (entry.details.length) {
-              const details = document.createElement('ul');
-              details.className = 'activity-detail';
-              for (const text of entry.details) {
-                const detail = document.createElement('li');
-                detail.textContent = text;
-                details.append(detail);
-              }
-              item.append(details);
+              const preview = document.createElement('span');
+              preview.textContent = entry.details[0];
+              summary.append(preview);
             }
+            record.append(summary);
+            const details = document.createElement('ul');
+            details.className = 'activity-detail';
+            for (const text of entry.details.slice(1)) {
+              const detail = document.createElement('li');
+              detail.textContent = text;
+              details.append(detail);
+            }
+            if (details.childElementCount) record.append(details);
+            const source = document.createElement('p');
+            source.className = 'muted';
+            source.textContent = Number.isInteger(entry.revision) && entry.revision > 0
+              ? (entry.revision > 1 ? 'Revised' : 'Original') + ' record (version ' + entry.revision + ')'
+              : 'Record version unavailable';
+            if (entry.sourceLabel) source.textContent += ' / ' + entry.sourceLabel;
+            record.append(source);
+            item.append(record);
             return item;
           });
-          document.getElementById('activity-' + domain).replaceChildren(...entries);
+          const list = document.getElementById('activity-' + domain);
+          list.replaceChildren(...entries);
+          const section = list.parentElement;
+          section.querySelector('[data-correct]')?.remove();
+          if (onCorrect && entries.length && activity.corrections?.[domain] === true) {
+            const control = document.createElement('div');
+            control.dataset.correct = domain;
+            const button = document.createElement('button');
+            const kind = domain === 'meals' ? 'meal' : 'workout';
+            button.type = 'button';
+            button.className = 'secondary-action';
+            button.textContent = 'Correct a ' + kind + ' in chat';
+            const feedback = document.createElement('p');
+            feedback.setAttribute('role', 'status');
+            button.addEventListener('click', () => onCorrect(activity.date, kind, button, feedback));
+            control.append(button, feedback);
+            section.append(control);
+          }
         }
-        if (domains.includes('meals')) {
-          document.getElementById('activity-meals-coverage').hidden = activity.meals.status === 'unavailable';
-        }
+        document.getElementById('activity-meals-coverage').hidden = activity.meals.status === 'unavailable';
         const card = document.getElementById('activity-card');
         const dateLabel = document.getElementById('activity-card-date');
         if (dateLabel.dateTime !== activity.date) card.open = true;
@@ -235,7 +257,7 @@ ${sociusThemeStyles}
     }
     main { display: flow-root; padding: .75rem 1rem 0; }
     h1, h2, h3, h4, p { margin: 0; }
-    h1 { color: var(--accent); font-size: 1.25rem; }
+    h1 { font-size: 1.25rem; letter-spacing: -.02em; }
     h3 { font-size: 1.05rem; line-height: 1.35; }
     h4 { font-size: 1rem; }
     #inline-status { margin-top: .35rem; }
@@ -264,7 +286,8 @@ ${mcpHostBridgeScript}
       let resultReceived = false;
       function showError() {
         document.getElementById('activity-card').hidden = true;
-        status.textContent = 'Saved activity is unavailable in this view.';
+        status.dataset.error = '';
+        status.textContent = 'Saved activity is unavailable in this view. Ask Socius to show it again.';
       }
       const host = createMcpHostBridge({
         onToolResult(result) {
@@ -273,6 +296,7 @@ ${mcpHostBridgeScript}
           try {
             if (result?.isError) throw new Error('Tool call failed');
             renderActivity(result?._meta?.activity);
+            status.removeAttribute('data-error');
             status.textContent = '';
           } catch {
             showError();

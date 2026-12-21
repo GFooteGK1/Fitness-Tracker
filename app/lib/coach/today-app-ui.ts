@@ -1,4 +1,4 @@
-import { activityRendererScript, activityStyles, mcpHostBridgeScript, trainingHistoryCardMarkup } from './activity-app-ui'
+import { activityRendererScript, activityStyles, mcpHostBridgeScript, activityCardMarkup } from './activity-app-ui'
 import { nutritionCardMarkup, nutritionRendererScript, nutritionStyles } from './nutrition-app-ui'
 import { chartScript } from './nutrition-chart-ui'
 import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
@@ -14,16 +14,6 @@ export const sociusTodayHtml = String.raw`<!doctype html>
   <style>
 ${sociusThemeStyles}
 ${sociusCardStyles}
-    body[data-view="today"] {
-      --background: light-dark(#E9EEF5, #16191D);
-      --surface: light-dark(#FFFFFF, #22252A);
-      --foreground: light-dark(#00173F, #E6ECF5);
-      --muted: light-dark(#515863, #AAB2BF);
-      --accent: light-dark(#476311, #D5F598);
-      --line: light-dark(#CFD7E3, #424955);
-      --action-text: light-dark(#FFFFFF, #16191D);
-      --accent-soft: light-dark(#EEF4E3, #34422B);
-    }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     html, body { overflow: hidden; }
@@ -204,6 +194,19 @@ ${sociusCardStyles}
     #schedule-title { margin-top: .3rem; font-size: clamp(1.5rem, 5.5vw, 2rem); line-height: 1.18; }
     #schedule-program { margin-top: .3rem; }
     #schedule-next { margin-top: 1rem; font-weight: 600; }
+    #current-week { border-top: 1px solid var(--line); }
+    #current-week-days > li { margin-top: .45rem; border-top: 1px solid var(--line); }
+    #current-week-days [aria-current="date"] { background: var(--accent-soft); border-radius: .5rem; }
+    .week-day { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr) auto; gap: .45rem;
+      min-height: 44px; align-items: center; padding: .4rem; }
+    summary.week-day { cursor: pointer; list-style: none; touch-action: manipulation; }
+    summary.week-day::-webkit-details-marker { display: none; }
+    summary.week-day::after { content: '+'; color: var(--accent); font-size: 1.25rem; }
+    details[open] > summary.week-day::after { content: '−'; }
+    summary.week-day:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .week-day time, .week-day strong { display: block; }
+    .week-day .warning { color: var(--warning); }
+    .week-dose { padding: 0 .5rem .8rem; }
     #today-refresh { display: block; margin-top: .6rem; }
     #today-content > details.socius-card { border-top: 1px solid var(--line); }
     #check-in-status { margin-top: .75rem; }
@@ -240,9 +243,9 @@ ${trainingProgressStyles}
       .view-switch button { padding-inline: .35rem; }
     }
     @media (max-height: 38rem) {
-      body[data-view="today"] #dashboard-scroll { --page-top-gutter: .5rem; }
-      body[data-view="today"] header { margin: 0 0 .75rem; }
-      body[data-view="today"] .brand { margin-bottom: .15rem; }
+      #dashboard-scroll { --page-top-gutter: .5rem; }
+      header { margin: 0 0 .75rem; }
+      .brand { margin-bottom: .15rem; }
     }
 ${nutritionStyles}
   </style>
@@ -289,6 +292,12 @@ ${nutritionStyles}
         </details>
         <button id="today-refresh" type="button" class="secondary-action">Refresh Today</button>
         <p id="today-refresh-status" role="status"></p>
+      </section>
+      <section id="current-week" class="socius-card" aria-labelledby="current-week-title" hidden>
+        <h2 id="current-week-title">Current week</h2>
+        <p id="current-week-status" class="muted" role="status"></p>
+        <ul id="current-week-days"></ul>
+        <p id="current-week-hint" class="section-note muted" hidden>Need a change? Ask in chat to revise the week.</p>
       </section>
       <details id="training-session" class="socius-card" hidden>
         <summary><h2>Saved draft</h2></summary>
@@ -374,12 +383,15 @@ ${nutritionStyles}
     </div>
     <section id="activity-content" aria-labelledby="view-title" hidden>
 ${trainingProgressMarkup}
-      <label class="activity-date-field" for="activity-date">Workout date
-        <input id="activity-date" type="date" min="0001-01-01" required>
-      </label>
+      <div class="activity-toolbar">
+        <label class="activity-date-field" for="activity-date">Workout and meal date
+          <input id="activity-date" type="date" min="0001-01-01" required>
+        </label>
+        <button id="activity-refresh" class="secondary-action" type="button">Refresh day</button>
+      </div>
       <p id="activity-load" class="muted" role="status"></p>
       <button id="activity-retry" type="button" hidden>Try again</button>
-${trainingHistoryCardMarkup}
+${activityCardMarkup}
     </section>
     <section id="nutrition-content" aria-labelledby="view-title" hidden>
       <button id="nutrition-log-meal" type="button">Log meal</button>
@@ -500,12 +512,12 @@ ${mcpHostBridgeScript}
         byId('schedule-title').textContent = title || 'Schedule unavailable';
         setNote('schedule-program', hasPlan ? today.schedule.programTitle : null);
         const prompts = {
-          planned: canWrite ? 'Log what you did in chat.' : 'Open session details to review your plan.',
+          planned: canWrite ? 'Log what you did against this session in chat.' : 'Open session details to review your plan.',
           completed: 'Ask in chat for your monthly training review.',
           skipped: 'Ask in chat about your next session.',
           unverified: 'Check your workout history before logging again.',
           rest: 'Ask in chat about your next session.',
-          none: 'Ask in chat to plan your week.',
+          none: 'Ask in chat to review a week before accepting it.',
         };
         byId('schedule-next').textContent = !title ? 'Refresh Today to check your schedule.'
           : !byId('saved-review').hidden || today.sessionDraftStatus === 'held' ? 'Review your training limits in chat before training.'
@@ -528,6 +540,72 @@ ${mcpHostBridgeScript}
           return item;
         }));
         byId('accepted-plan-details').hidden = sessions.length === 0;
+      }
+
+      let renderedWeek = null;
+      function renderCurrentWeek(today) {
+        const week = today.currentWeek;
+        const card = byId('current-week');
+        const list = byId('current-week-days');
+        const status = byId('current-week-status');
+        card.hidden = !week || (week.status === 'none' && today.schedule?.status === 'none');
+        const labels = { planned: 'Planned', completed: 'Completed · linked', skipped: 'Skipped', unverified: 'Link unverified' };
+        const days = week?.days;
+        const dateOf = date => new Date(date + 'T12:00:00Z');
+        const verified = week?.status === 'accepted' && Array.isArray(days) && days.length === 7
+          && days[0]?.date === week.startsOn && days[6]?.date === week.endsOn
+          && dateOf(week.startsOn).getUTCDay() === 1
+          && days.every((day, i) => dateOf(day?.date) - dateOf(week.startsOn) === i * 86_400_000)
+          && days.some(day => day?.date === today.date)
+          && days.every(day => day?.status === 'rest' || (Object.hasOwn(labels, day?.status)
+            && typeof day.title === 'string' && Array.isArray(day.details)));
+        byId('current-week-hint').hidden = !verified;
+        if (!verified) {
+          renderedWeek = null;
+          status.textContent = week?.status === 'none' ? 'No accepted week for today.' : 'Current week unavailable.';
+          list.replaceChildren();
+          return;
+        }
+        // Keep focus and open disclosures when a foreground read returns the same week.
+        const snapshot = JSON.stringify([today.date, week]);
+        if (snapshot === renderedWeek) return;
+        renderedWeek = snapshot;
+        const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+        const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
+        status.textContent = 'Accepted · ' + format.format(dateOf(week.startsOn)) + ' – ' + format.format(dateOf(week.endsOn));
+        list.replaceChildren(...days.map(day => {
+          const item = element('li');
+          const rest = day.status === 'rest';
+          const heading = element(rest ? 'div' : 'summary', null, 'week-day');
+          const when = element('span');
+          const time = element('time', weekday.format(dateOf(day.date)));
+          time.dateTime = day.date;
+          when.append(time);
+          if (day.date === today.date) {
+            item.setAttribute('aria-current', 'date');
+            when.append(element('strong', 'Today', 'entry-state'));
+          }
+          heading.append(when);
+          if (rest) {
+            heading.append(element('span', 'Rest', 'muted'));
+            item.append(heading);
+          } else {
+            const session = element('span');
+            session.append(element('strong', day.title),
+              element('span', labels[day.status], day.status === 'unverified' ? 'warning' : 'muted'));
+            heading.append(session);
+            const details = element('details');
+            const body = element('div', null, 'week-dose');
+            if (day.focus) body.append(element('p', day.focus));
+            const lines = element('ul', null, 'metrics bullets');
+            lines.append(...day.details.map(line => element('li', line)));
+            body.append(lines);
+            if (!day.details.length) body.append(element('p', 'No movement details available.', 'muted'));
+            details.append(heading, body);
+            item.append(details);
+          }
+          return item;
+        }));
       }
 
       function renderSafetyReview(review) {
@@ -691,6 +769,11 @@ ${mcpHostBridgeScript}
         byId('strain-note').hidden = recovery.strainStatus !== 'stale' || !isScore(recovery.strainScore, 21);
 
         const score = recovery.recoveryScore;
+        const freshness = recovery.recoveryScoreStatus === 'stale' ? 'stale'
+          : recovery.recoveryScoreStatus === 'unavailable' ? 'unavailable' : recovery.status;
+        byId('progress-recovery').textContent = isScore(score, 100) && ['fresh', 'saved', 'unverified', 'stale'].includes(freshness)
+          ? percent(score) + ' · ' + labels[freshness] + (recovery.storedDate ? ' · ' + recovery.storedDate : '')
+          : 'Recovery unavailable';
         const zone = !isScore(score, 100) ? '' : score >= 67 ? 'high' : score >= 34 ? 'moderate' : 'low';
         byId('recovery-overview').dataset.zone = zone;
         const metrics = byId('recovery-metrics');
@@ -779,6 +862,7 @@ ${mcpHostBridgeScript}
         const hasDate = renderToday(today);
         const training = withLegacySchedule(today);
         renderAcceptedPlan(training, features.checkInEnabled === true);
+        renderCurrentWeek(today);
         renderCheckIn(today, features);
         renderTrainingSession(training);
         const activityAvailable = features.activityEnabled === true && timezone && hasDate;
@@ -938,6 +1022,8 @@ ${mcpHostBridgeScript}
         if (deviceDay === currentDay) return false;
 
         deviceDay = currentDay;
+        byId('training-progress').open = false;
+        byId('progress-recovery').textContent = 'Recovery unavailable';
         dayRevision += 1;
         byId('today-content').hidden = true;
         byId('today-date').hidden = true;
@@ -949,6 +1035,27 @@ ${mcpHostBridgeScript}
         return true;
       }
 
+      async function requestCorrection(date, kind, button, feedback) {
+        if (host.closed || activityDate.value !== date || button.disabled) return;
+        const fallback = 'In SociusFit chat, name the ' + kind + ' from ' + date + ' and describe the correction.';
+        feedback.textContent = fallback;
+        if (!hostSupportsDraft) return;
+        button.disabled = true;
+        try {
+          const result = await host.request('ui/message', {
+            role: 'user',
+            content: [{ type: 'text', text: 'Help me correct a ' + kind + ' from ' + date + ' (' + timezone
+              + '). Read the saved records for that date and ask which one and what to change. Do not save anything yet.' }],
+          });
+          if (result?.isError) throw new Error('Chat unavailable');
+          feedback.textContent = 'Continue in chat. After a verified save, refresh this day.';
+        } catch {
+          feedback.textContent = fallback;
+        } finally {
+          if (!host.closed) button.disabled = false;
+        }
+      }
+
       async function loadActivity() {
         if (host.closed) return;
         const call = ++activityRequest;
@@ -957,30 +1064,37 @@ ${mcpHostBridgeScript}
         const retry = byId('activity-retry');
         byId('activity-card').hidden = true;
         retry.hidden = true;
+        status.removeAttribute('data-error');
+        const refresh = byId('activity-refresh');
+        refresh.disabled = true;
         if (!activityDate.validity.valid) {
+          status.dataset.error = '';
           status.textContent = 'Choose a date on or before today.';
           return;
         }
 
-        status.textContent = 'Loading saved workouts…';
+        status.textContent = 'Loading saved activity…';
         try {
           const result = await host.request('tools/call', {
             name: 'show_socius_activity', arguments: { date, timezone },
           });
           if (host.closed || call !== activityRequest) return;
           if (result?.isError) {
+            status.dataset.error = '';
             status.textContent = result._meta?.['mcp/www_authenticate']
-              ? 'Reconnect SociusFit in ChatGPT, then try again.' : 'Saved workouts are temporarily unavailable.';
+              ? 'Reconnect SociusFit in ChatGPT, then try again.' : 'Saved activity is temporarily unavailable.';
             retry.hidden = false;
             return;
           }
           const activity = result?._meta?.activity;
-          if (activity?.date !== date) throw new Error('Activity date did not match');
-          renderActivity(activity, ['workouts']);
+          if (activity?.date !== date || activity.timezone !== timezone) throw new Error('Activity day did not match');
+          renderActivity(activity, requestCorrection);
+          refresh.disabled = false;
           status.textContent = '';
         } catch {
           if (!host.closed && call === activityRequest) {
-            status.textContent = 'Could not load saved workouts. Try again.';
+            status.dataset.error = '';
+            status.textContent = 'Could not load saved activity. Try again.';
             retry.hidden = false;
           }
         }
@@ -1201,7 +1315,10 @@ ${mcpHostBridgeScript}
         dashboardScroll.scrollTop = 0;
         syncWhoopRefreshTimer();
         stopNutritionRefresh();
-        if (view === 'activity') void loadActivity();
+        if (view === 'activity') {
+          void loadActivity();
+          if (byId('training-progress').open) trainingProgress.refresh();
+        }
         if (view === 'nutrition') {
           refreshNutrition();
           nutritionRefresh = window.setInterval(refreshNutrition, 30_000);
@@ -1239,6 +1356,7 @@ ${mcpHostBridgeScript}
         }
       });
       activityDate.addEventListener('change', loadActivity);
+      byId('activity-refresh').addEventListener('click', loadActivity);
       byId('activity-retry').addEventListener('click', loadActivity);
 
       byId('today-refresh').addEventListener('click', () => { if (!refreshTodayIfDateChanged()) void loadToday(true); });

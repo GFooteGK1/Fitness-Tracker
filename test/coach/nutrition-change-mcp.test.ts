@@ -20,7 +20,7 @@ const config: CoachingOAuthConfig = {
 }
 const previewName = 'preview_socius_nutrition_change'
 const confirmName = 'confirm_socius_nutrition_change'
-const resourceUri = 'ui://socius/nutrition-change-v1.html'
+const resourceUri = 'ui://socius/nutrition-change-v2.html'
 const readEvidence = process.env.SOCIUS_NUTRITION_EVIDENCE
 const mobileEvidence = process.env.SOCIUS_NUTRITION_MOBILE_SCREENSHOT
 const isReplay = Boolean(readEvidence)
@@ -146,6 +146,10 @@ it('verifies reviewed Nutrition writes at the real MCP transport with isolated P
     }
 
     const { client, session } = await connect()
+    const legacyUri = 'ui://socius/nutrition-change-v1.html'
+    expect((await client.readResource({ uri: legacyUri })).contents).toEqual(
+      (await client.readResource({ uri: resourceUri })).contents.map(content => ({ ...content, uri: legacyUri })),
+    )
     const descriptors = (await client.listTools()).tools
     const available = descriptors.some(tool => tool.name === previewName)
     if (!available && isReplay && !existsSync(migration)) {

@@ -14,7 +14,7 @@ import { createNutritionTrendsTool, nutritionTrendsTool } from './nutrition-tren
 import { createMonthlyTrainingReviewTool, monthlyTrainingReviewTool } from './monthly-training-review-tool'
 import { activityHistoryTool, createActivityHistoryTool } from './activity-history-tool'
 import { createSaveSociusTodayCheckInTool, createSociusTodayTool, legacySociusTodayResourceUris, saveSociusTodayCheckInTool, sociusTodayResource, sociusTodayResourceContents, sociusTodayTool } from './socius-today-app'
-import { createSociusActivityTool, legacySociusActivityResourceUri, sociusActivityResource, sociusActivityResourceContents, sociusActivityTool } from './socius-activity-app'
+import { createSociusActivityTool, legacySociusActivityResourceUris, sociusActivityResource, sociusActivityResourceContents, sociusActivityTool } from './socius-activity-app'
 import { createSociusNutritionTool, sociusNutritionTool } from './socius-nutrition-app'
 import { createSociusTrainingProgressTool, sociusTrainingProgressTool } from './socius-training-progress-app'
 import { createWorkoutTodayReader } from './workout-today-app'
@@ -22,7 +22,7 @@ import { createOwnedTodayRecoveryReader, createOwnedWorkoutRecoveryReader } from
 import { createSessionDraftEvidenceReader } from './session-draft-evidence'
 import { createSessionDraftTools, legacySessionDraftResourceUris, prepareTodaySessionDraftTool, saveSessionDraftInstructions, saveTodaySessionDraftTool, sessionDraftInstructions, sessionDraftResource, sessionDraftResourceContents, showTodaySessionDraftTool } from './session-draft-tools'
 import { confirmSociusNutritionChangeTool, createNutritionChangeTools, previewSociusNutritionChangeTool } from './nutrition-change-tools'
-import { nutritionWriteResource, nutritionWriteResourceContents } from './nutrition-write-card'
+import { legacyNutritionWriteResourceUri, nutritionWriteResource, nutritionWriteResourceContents } from './nutrition-write-card'
 import { readDailySessionDraft, saveDailySessionDraft } from './daily-session-draft'
 import { createSociusProjectFeedbackDraftTool, draftSociusProjectFeedbackTool } from './project-feedback-tool'
 
@@ -69,7 +69,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     readTodayRecovery: createOwnedTodayRecoveryReader(authorize, policy),
     readSessionDraft,
   }) : null
-  const activity = activityEnabled ? createSociusActivityTool(history) : null
+  const activity = activityEnabled ? createSociusActivityTool(history, writesEnabled) : null
   const nutrition = activityEnabled ? createSociusNutritionTool(authorize, policy) : null
   const trainingProgress = activityEnabled ? createSociusTrainingProgressTool(authorize, policy) : null
   const sessionDraft = today ? createSessionDraftTools(createSessionDraftEvidenceReader(authorize, policy), saveCheckIn && createDraftStorageClient
@@ -128,10 +128,10 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     }))
     server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
       const { uri } = params
-      if (nutritionChanges && uri === nutritionWriteResource.uri) {
-        return { contents: [nutritionWriteResourceContents] }
+      if (nutritionChanges && (uri === nutritionWriteResource.uri || uri === legacyNutritionWriteResourceUri)) {
+        return { contents: [{ ...nutritionWriteResourceContents, uri }] }
       }
-      if (activity && (uri === sociusActivityResource.uri || uri === legacySociusActivityResourceUri)) {
+      if (activity && (uri === sociusActivityResource.uri || legacySociusActivityResourceUris.includes(uri))) {
         return { contents: [{ ...sociusActivityResourceContents, uri }] }
       }
       if (sessionDraft && (uri === sessionDraftResource.uri || legacySessionDraftResourceUris.includes(uri))) {

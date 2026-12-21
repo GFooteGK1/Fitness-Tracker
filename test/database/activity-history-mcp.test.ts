@@ -194,6 +194,7 @@ it('shows the latest saved workout and meal in the same Activity projection used
   expect(result.isError).not.toBe(true)
   expect(result._meta?.activity).toMatchObject({
     ...view,
+    corrections: { workouts: false, meals: false },
     workouts: { entries: [{ label: 'Saved workout', revision: 2, details: [
       expect.stringContaining('Squat'), 'Set 1 · 5 reps at 135 lb', 'Set 2 · 4 reps at 135 lb',
     ] }] },

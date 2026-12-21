@@ -74,17 +74,20 @@ function sessionDetails(prescription: ContextRow): string[] {
   return details.length > 8 ? [...details.slice(0, 8), 'More movements in the accepted plan.'] : details
 }
 
+export function projectScheduledSession(row: ContextRow): SessionPreview | null {
+  if (!contextObject(row.prescription)
+    || (row.status !== 'planned' && row.status !== 'completed' && row.status !== 'skipped')) return null
+  const prescription = row.prescription
+  return { title: text(prescription.title, 100) ?? text(prescription.session_title, 100) ?? 'Scheduled workout',
+    focus: text(prescription.intent, 180), status: row.status, details: sessionDetails(prescription) }
+}
+
 export function projectTodayWorkoutRecommendation(context: Pick<TodayWorkoutContext, 'acceptedProgramming' | 'localDate'>): TodayWorkoutRecommendation {
   const programming = context.acceptedProgramming
   if (!programming) return { status: 'unavailable', source: null, title: 'No saved workout schedule available',
     reason: null, sessions: [] }
-  const sessions = programming.todaySessions.slice(0, 6).flatMap<SessionPreview>(row => {
-    if (row.scheduled_date !== context.localDate || !contextObject(row.prescription)
-      || (row.status !== 'planned' && row.status !== 'completed' && row.status !== 'skipped')) return []
-    const prescription = row.prescription
-    return [{ title: text(prescription.title, 100) ?? text(prescription.session_title, 100) ?? 'Scheduled workout',
-      focus: text(prescription.intent, 180), status: row.status, details: sessionDetails(prescription) }]
-  })
+  const sessions = programming.todaySessions.slice(0, 6).flatMap<SessionPreview>(row =>
+    row.scheduled_date === context.localDate ? projectScheduledSession(row) ?? [] : [])
   const planned = sessions.filter(session => session.status === 'planned')
   if (planned.length) return { status: 'planned', source: 'accepted_plan',
     title: planned.length === 1 ? planned[0].title : 'Workouts from your accepted plan',

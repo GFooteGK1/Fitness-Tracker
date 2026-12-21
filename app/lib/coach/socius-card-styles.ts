@@ -1,14 +1,14 @@
 export const sociusThemeStyles = String.raw`
     :root {
       color-scheme: light dark;
-      --background: light-dark(#f4f5f2, #14191d);
-      --surface: light-dark(#ffffff, #20272b);
-      --foreground: light-dark(#202824, #f1f4f2);
-      --muted: light-dark(#58665f, #aab8b1);
-      --line: light-dark(#dce2dd, #364047);
-      --accent: light-dark(#216b55, #84dbc2);
-      --action-text: light-dark(#ffffff, #10231c);
-      --accent-soft: light-dark(#e8f1ec, #243c34);
+      --background: light-dark(#E9EEF5, #16191D);
+      --surface: light-dark(#FFFFFF, #22252A);
+      --foreground: light-dark(#00173F, #E6ECF5);
+      --muted: light-dark(#515863, #AAB2BF);
+      --accent: light-dark(#476311, #D5F598);
+      --line: light-dark(#CFD7E3, #424955);
+      --action-text: light-dark(#FFFFFF, #16191D);
+      --accent-soft: light-dark(#EEF4E3, #34422B);
       --warning: light-dark(#805000, #f1cd79);
       --warning-soft: light-dark(#fff4d6, #383022);
       --danger: light-dark(#a52b32, #ffadb2);
@@ -19,6 +19,9 @@ export const sociusThemeStyles = String.raw`
 `
 
 export const sociusCardStyles = String.raw`
+    body { font-variant-numeric: tabular-nums; }
+    :is(button, summary, a, input):focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    body [data-error] { color: var(--danger); }
     .socius-card {
       --card-padding: clamp(1rem, 3vw, 1.5rem);
       min-width: 0;
@@ -57,6 +60,6 @@ export const sociusCardStyles = String.raw`
       transform: rotate(45deg);
     }
     .socius-card[open] > summary::after { transform: rotate(225deg); }
-    .socius-card > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .socius-card > summary:focus-visible { outline: 3px solid var(--accent); outline-offset: -4px; }
     .socius-card-body { padding: 0 var(--card-padding) var(--card-padding); }
 `

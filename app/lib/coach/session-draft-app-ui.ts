@@ -15,11 +15,12 @@ ${sociusCardStyles}
     [hidden] { display: none !important; }
     body {
       margin: 0;
+      background: var(--background);
       color: var(--foreground);
       font: 1rem/1.55 system-ui, sans-serif;
       overflow-wrap: anywhere;
     }
-    main { padding: .375rem; }
+    main { padding: .75rem; }
     main > .socius-card { margin: 0; }
     h1, h2, h3, p, ul, dl, dd { margin: 0; }
     h2 { font-size: 1.05rem; line-height: 1.35; }
@@ -48,7 +49,7 @@ ${sociusCardStyles}
       <div class="socius-card-body">
         <header>
           <p id="draft-label"><strong id="draft-kind">Session draft</strong><time id="draft-date"></time></p>
-          <p id="draft-save-status" class="muted" hidden></p>
+          <p id="draft-save-status" role="status" class="muted" hidden></p>
           <p id="draft-objective"></p>
           <p id="plan-basis" class="muted"></p>
           <p id="history-note" class="muted" hidden>Some saved workout evidence is unavailable.</p>
@@ -97,7 +98,8 @@ ${mcpHostBridgeScript}
       function showError() {
         card.hidden = true;
         status.hidden = false;
-        status.textContent = 'Session draft is unavailable.';
+        status.dataset.error = '';
+        status.textContent = 'Session draft is unavailable. Ask Socius to show it again.';
       }
 
       function hasText(value) {

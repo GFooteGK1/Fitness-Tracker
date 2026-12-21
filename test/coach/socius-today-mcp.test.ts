@@ -5,6 +5,7 @@ import { handleCoachingMcp } from '../../app/lib/coach/coaching-mcp-http'
 import type { CoachingBearerDependencies, CoachingOAuthConfig } from '../../app/lib/auth/coaching-oauth'
 import { contextClient, contextRows, type ContextRows } from '../fixtures/coaching-context'
 import { workSnapshot } from '../fixtures/coach-performed-work'
+import { reviewedRollingWeek } from '../fixtures/reviewed-rolling-week'
 
 const owner = '10000000-0000-4000-8000-000000000001'
 const other = '10000000-0000-4000-8000-000000000002'
@@ -19,7 +20,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v23.html'
+const resourceUri = 'ui://socius/today-v24.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -28,10 +29,11 @@ const legacyResourceUris = [
   'ui://socius/today-v15.html', 'ui://socius/today-v16.html',
   'ui://socius/today-v17.html', 'ui://socius/today-v18.html', 'ui://socius/today-v19.html',
   'ui://socius/today-v20.html', 'ui://socius/today-v21.html', 'ui://socius/today-v22.html',
+  'ui://socius/today-v23.html',
 ]
-const legacyActivityUri = 'ui://socius/activity.html'
-const activityUri = 'ui://socius/activity-v2.html'
-const draftUri = 'ui://socius/session-draft-v4.html'
+const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
+const activityUri = 'ui://socius/activity-v3.html'
+const draftUri = 'ui://socius/session-draft-v5.html'
 const title = 'Saved easy session'
 const today = (args: Record<string, unknown>) => ({ name: 'open_socius_today', arguments: args })
 const typical = { stress: 'usual', fatigue: 'usual', sleep: 'usual' }
@@ -274,9 +276,9 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       }))
       expect((await client.listResources()).resources.map(({ uri }) => uri)).toEqual([resourceUri, activityUri, draftUri])
       const resource = await client.readResource({ uri: activityUri })
-      expect((await client.readResource({ uri: legacyActivityUri })).contents).toEqual(
-        resource.contents.map(content => ({ ...content, uri: legacyActivityUri })),
-      )
+      for (const uri of legacyActivityUris) {
+        expect((await client.readResource({ uri })).contents).toEqual(resource.contents.map(content => ({ ...content, uri })))
+      }
       expect(resource.contents).toMatchObject([{
         uri: activityUri, mimeType: 'text/html;profile=mcp-app',
         _meta: { 'openai/ui': { availableDisplayModes: ['inline'] } },
@@ -576,6 +578,54 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     } finally { await client.close() }
   })
 
+  it.each(['linked', 'wrong date', 'duplicate link', 'incomplete'] as const)(
+    'projects only the verified active week and owner workout links (%s)', async scenario => {
+      vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+      const { plan, intent } = reviewedRollingWeek('2026-10-12')
+      const first = plan.scheduledSessions[0]
+      const { client, writes } = await connect(owner, rows => {
+        Object.assign(rows.training_plan_versions[0], {
+          intent, plan_mode: 'rolling_weekly', window_start: plan.windowStart, window_end: plan.windowEnd,
+          input_snapshot: { reviewedExecutionStorage: 'reviewed_execution_slots_v1' },
+        })
+        rows.workouts[0].workout_date = scenario === 'wrong date' ? localDate : first.scheduledDate
+        rows.coach_effective_prescribed_sessions = plan.scheduledSessions.map((session, index) => {
+          const completed = index === 0 || (index === 1 && scenario === 'duplicate link')
+          return {
+            id: 'effective-' + index, program_id: 'program-one', plan_version_id: 'accepted-one',
+            execution_plan_version_id: 'accepted-one', week_number: 1, session_index: index + 1,
+            scheduled_date: session.scheduledDate, prescription: session.prescription,
+            status: completed ? 'completed' : 'planned', completed_workout_id: completed ? rows.workouts[0].id : null,
+            completion_contract_version: completed ? 3 : null, has_reports: completed,
+          }
+        })
+        if (scenario === 'incomplete') rows.coach_effective_prescribed_sessions.pop()
+      })
+      try {
+        const result = await client.callTool(today({ tzOffset: 360 }))
+        const week = (result._meta?.today as { currentWeek: {
+          days: Array<{ date: string; status: string; details: string[] }>
+        } }).currentWeek
+        if (scenario === 'incomplete') {
+          expect(week).toEqual({ status: 'unavailable' })
+        } else {
+          expect(week).toMatchObject({ status: 'accepted', startsOn: '2026-10-12', endsOn: localDate })
+          expect(week.days.map(day => day.date)).toEqual([12, 13, 14, 15, 16, 17, 18].map(day => '2026-10-' + day))
+          const sessions = week.days.filter(day => day.status !== 'rest')
+          expect(sessions.map(day => day.date)).toEqual(plan.scheduledSessions.map(slot => slot.scheduledDate).sort())
+          const linked = sessions.find(day => day.date === first.scheduledDate)!
+          expect(linked.status).toBe(scenario === 'linked' ? 'completed' : 'unverified')
+          expect(linked.details.length).toBeGreaterThan(0)
+          expect(sessions.filter(day => day.status === 'completed')).toHaveLength(scenario === 'linked' ? 1 : 0)
+          expect(week.days.at(-1)).toEqual({ date: localDate, status: 'rest' })
+          expect(JSON.stringify(week)).not.toMatch(/owner-saved-workout|effective-|accepted-one|program-one/)
+        }
+        expect(JSON.stringify(result.content)).not.toContain('currentWeek')
+        expect(writes).not.toHaveBeenCalled()
+      } finally { await client.close() }
+    },
+  )
+
   it.each(['historical', 'missing', 'dangling', 'unavailable', 'completed', 'wrong link', 'unfinished'] as const)(
     'shows the verified schedule for %s evidence', async scenario => {
       vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
@@ -598,6 +648,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
           : scenario === 'dangling' ? 'unavailable'
           : scenario === 'wrong link' || scenario === 'unfinished' ? 'unverified' : scenario
         expect(result._meta?.today).toMatchObject({ schedule: { status } })
+        expect(result._meta?.today).toMatchObject({ currentWeek: { status: status === 'none' ? 'none' : 'unavailable' } })
         if (status === 'unverified') expect(result._meta?.today).toMatchObject({ sessions: [{ status: 'unverified' }] })
         expect(JSON.stringify(result)).not.toMatch(/September only|owner-saved-workout/)
         expect(writes).not.toHaveBeenCalled()
