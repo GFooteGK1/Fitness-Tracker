@@ -120,13 +120,14 @@ it('returns 30 and 90 calendar-day evidence through the model-visible read-only 
   } finally { await host.close() }
 })
 
-it('pairs only explicitly timed late intake and applies the latest correction without double-counting', async () => {
+it.each(['55', '-55'])('pairs only explicitly timed late intake and applies the latest correction without double-counting (cycle %s)', async cycleId => {
   const host = await connect()
   try {
+    host.rows.whoop_cycles[0].cycle_id = cycleId
     const call = () => host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 30, timezone } })
     const first = await call()
     expect(first.structuredContent).toMatchObject({
-      cycleMatches: [{ cycleId: '55', endAt: exactEnd, kilojoules: 8288.297, mealIds: [mealId],
+      cycleMatches: [{ cycleId, endAt: exactEnd, kilojoules: 8288.297, mealIds: [mealId],
         loggedIntake: { status: 'partial', kcal: 290, uncertainRows: 1, mealCount: 1 } }],
       mealSources: expect.arrayContaining([
         expect.objectContaining({ entityId: mealId, revision: 2, eatenAt: '2026-11-01T11:59:59.999999Z', savedAt: '2026-11-03T14:00:00Z' }),

@@ -53,13 +53,13 @@ describe('WHOOP Sync Error Handling', () => {
       expect(result.errors[0]).toContain('string')
     })
 
-    it('should provide descriptive error for negative cycle ID', () => {
-      const negativeCycleId = -1
-      const result = validateWhoopIdentifier(negativeCycleId, 'cycle')
+    it('should provide descriptive error for unsafe cycle ID', () => {
+      const unsafeCycleId = Number.MIN_SAFE_INTEGER - 1
+      const result = validateWhoopIdentifier(unsafeCycleId, 'cycle')
       
       expect(result.isValid).toBe(false)
       expect(result.errors).toHaveLength(1)
-      expect(result.errors[0]).toContain('Cycle ID must be a positive integer')
+      expect(result.errors[0]).toContain('Cycle ID must be a non-zero safe integer')
     })
 
     it('should provide descriptive error for non-integer cycle ID', () => {
@@ -85,12 +85,12 @@ describe('WHOOP Sync Error Handling', () => {
 
     it('should throw descriptive error for invalid cycle ID', () => {
       expect(() => {
-        assertValidWhoopIdentifier(-1, 'cycle')
+        assertValidWhoopIdentifier(0, 'cycle')
       }).toThrow('Invalid WHOOP cycle identifier')
       
       expect(() => {
-        assertValidWhoopIdentifier(-1, 'cycle')
-      }).toThrow('Cycle ID must be a positive integer')
+        assertValidWhoopIdentifier(0, 'cycle')
+      }).toThrow('Cycle ID must be a non-zero safe integer')
     })
   })
 
@@ -119,7 +119,7 @@ describe('WHOOP Sync Error Handling', () => {
     it('should validate multiple identifiers and collect all errors', () => {
       const identifiers = [
         { value: "invalid-uuid", type: 'sleep' as const },
-        { value: -1, type: 'cycle' as const },
+        { value: 0, type: 'cycle' as const },
         { value: "not-a-number", type: 'recovery' as const }
       ]
       
@@ -152,7 +152,7 @@ describe('WHOOP Sync Error Handling', () => {
     it('should handle zero for cycle ID', () => {
       const result = validateWhoopIdentifier(0, 'cycle')
       expect(result.isValid).toBe(false)
-      expect(result.errors[0]).toContain('Cycle ID must be a positive integer')
+      expect(result.errors[0]).toContain('Cycle ID must be a non-zero safe integer')
     })
   })
 

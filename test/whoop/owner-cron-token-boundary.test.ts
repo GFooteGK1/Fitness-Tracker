@@ -184,6 +184,20 @@ describe('real owner GET → sync → token boundary (synthetic DB/crypto/provid
       expect(fn).toHaveBeenCalledExactlyOnceWith('synthetic-new-access', new Date('2026-10-15T22:44:23.325Z'), new Date(now))
     }
   })
+  it('imports signed cycle references in the scheduled owner pull', async () => {
+    const { state } = fixture()
+    const cycle_id = -2147483648
+    vi.mocked(api.getRecovery).mockResolvedValue([{ ...providerPayload('recovery'), cycle_id }] as never)
+    vi.mocked(api.getSleep).mockResolvedValue([{ ...providerPayload('sleep'), cycle_id }] as never)
+    vi.mocked(api.getCycles).mockResolvedValue([{ ...providerPayload('cycle'), id: cycle_id }] as never)
+    expect((await (await GET(request())).json()).results.successful).toBe(1)
+    for (const table of ['whoop_recovery', 'whoop_cycles', 'whoop_sleep']) {
+      const row = state.domains.find(op => op.table === table)?.rows?.[0]
+      expect(row).toMatchObject({ provider_score_state: 'SCORED',
+        ...(table === 'whoop_sleep' ? { provider_cycle_id: String(cycle_id) } : { cycle_id }) })
+    }
+  })
+
   it('imports late-scored sleep and recovery that occurred before the previous checkpoint', async () => {
     const { state } = fixture()
     const observed = '2026-10-18T11:00:00.000Z'

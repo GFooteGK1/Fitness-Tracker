@@ -1,9 +1,10 @@
+import { isWhoopCycleId } from './validation'
+
 export type TimingKind = 'recovery' | 'sleep' | 'cycle'
 type Row = Record<string, unknown>
 const object = (value: unknown): value is Row => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const uuid = (value: unknown): value is string => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-const cycleId = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
 export const isWhoopProviderOffset = (value: unknown): value is string => typeof value === 'string' && value !== '-00:00'
   && /^[+-](?:0\d|1[0-3]):[0-5]\d$|^[+-]14:00$/.test(value)
 
@@ -41,10 +42,10 @@ export function projectProviderTiming(kind: TimingKind, payload: unknown, legacy
   if (!object(payload)) return null
   const row = legacy as Row
   const idValid = kind === 'sleep' ? uuid(payload.id) && payload.id === row.sleep_id
-    : cycleId(kind === 'recovery' ? payload.cycle_id : payload.id)
+    : isWhoopCycleId(kind === 'recovery' ? payload.cycle_id : payload.id)
       && (kind === 'recovery' ? payload.cycle_id : payload.id) === row.cycle_id
   if (!idValid || (kind === 'recovery' && !uuid(payload.sleep_id))
-    || (kind === 'sleep' && !cycleId(payload.cycle_id))
+    || (kind === 'sleep' && !isWhoopCycleId(payload.cycle_id))
     || typeof payload.score_state !== 'string' || !['SCORED', 'PENDING_SCORE', 'UNSCORABLE'].includes(payload.score_state)) return null
   // A malformed scored record cannot reserve a version that would block the
   // complete payload with the same provider timestamp on a later fetch.

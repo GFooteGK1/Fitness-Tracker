@@ -64,7 +64,7 @@ export async function readWhoopCycleEnergy(db: SupabaseClient, owner: string, wi
       const cycleStart = parseWhoopProviderInstant(row.provider_interval_start)
       const cycleEnd = parseWhoopProviderInstant(row.provider_interval_end)
       const updated = parseWhoopProviderInstant(row.provider_updated_at)
-      if (typeof cycleId !== 'string' || !/^[1-9]\d{0,18}$/.test(cycleId) || seen.has(cycleId)) return result
+      if (typeof cycleId !== 'string' || !/^-?[1-9]\d{0,18}$/.test(cycleId) || seen.has(cycleId)) return result
       seen.add(cycleId)
       if (row.timing_mapping_version !== 'whoop_timing_owner_v1' || !isWhoopProviderOffset(row.provider_timezone_offset) ||
           !cycleStart || !updated || cycleStart.us >= end.us || cycleStart.us > asOf.us ||

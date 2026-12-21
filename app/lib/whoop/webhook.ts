@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { isWhoopCycleId } from './validation'
 
 const maxBodyBytes = 4096
 const maximumPastAgeMs = 75 * 60 * 1000
@@ -87,7 +88,7 @@ export async function readWhoopWebhookRecord(
 ): Promise<WhoopRecord> {
   const sleep = await fetchRecord(`/developer/v2/activity/sleep/${event.id}`, accessToken, signal)
   if (typeof sleep.id !== 'string' || sleep.id.toLowerCase() !== event.id.toLowerCase()
-    || sleep.user_id !== event.user_id || !isProviderId(sleep.cycle_id)) {
+    || sleep.user_id !== event.user_id || !isWhoopCycleId(sleep.cycle_id)) {
     throw new Error('WHOOP sleep identity mismatch')
   }
   if (event.type === 'sleep.updated') return sleep
@@ -107,7 +108,7 @@ export async function readWhoopWebhookCycle(
   accessToken: string,
   signal: AbortSignal,
 ): Promise<WhoopRecord | null> {
-  if (!isProviderId(cycleId)) throw new Error('Invalid WHOOP cycle ID')
+  if (!isWhoopCycleId(cycleId)) throw new Error('Invalid WHOOP cycle ID')
 
   const cycle = await fetchRecord(`/developer/v2/cycle/${cycleId}`, accessToken, signal)
   if (cycle.id !== cycleId || cycle.user_id !== providerUserId) {

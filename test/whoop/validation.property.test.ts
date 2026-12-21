@@ -154,19 +154,14 @@ describe('WHOOP Validation - Property Tests', () => {
       )
     })
 
-    it('should reject zero and negative integers for cycle identifiers', () => {
-      fc.assert(
-        fc.property(
-          fc.integer({ min: Number.MIN_SAFE_INTEGER, max: 0 }),
-          (nonPositive) => {
-            const result = validateWhoopIdentifier(nonPositive, 'cycle')
-            expect(result.valid).toBe(false)
-            expect(result.error).toContain('must be a positive integer')
-            return result.valid === false
-          }
-        ),
-        { numRuns: 100 }
-      )
+    it.each(['cycle', 'recovery'] as const)('preserves signed safe %s IDs and rejects zero or lossy numbers', type => {
+      fc.assert(fc.property(fc.integer({ min: Number.MIN_SAFE_INTEGER, max: -1 }), id => {
+        expect(validateWhoopIdentifier(id, type).valid).toBe(true)
+      }))
+      expect(JSON.stringify(validateWhoopIdentifier(-12.345, type))).not.toContain('-12.345')
+      for (const id of [0, -0, Number.MIN_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(validateWhoopIdentifier(id, type).valid).toBe(false)
+      }
     })
 
     it('should reject string values for cycle identifiers', () => {

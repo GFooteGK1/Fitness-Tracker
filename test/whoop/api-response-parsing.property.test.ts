@@ -251,14 +251,14 @@ describe('Property 6: Workout API Response Parsing', () => {
  * 
  * For all valid cycle API responses with integer identifiers:
  * - Parsing must succeed without errors
- * - cycle_id must be preserved as a positive integer
+ * - cycle_id must be preserved as a non-zero signed integer
  */
 describe('Property 7: Cycle API Response Parsing', () => {
   it('should parse cycle API responses with integer identifiers', () => {
     fc.assert(
       fc.property(
         fc.record({
-          id: fc.integer({ min: 1, max: 2147483647 }),
+          id: fc.integer().filter(n => n !== 0),
           created_at: validISODate(),
           score: fc.record({
             strain: fc.option(fc.float({ min: 0, max: 21 })),
@@ -283,9 +283,9 @@ describe('Property 7: Cycle API Response Parsing', () => {
           // Verify cycle_id is preserved as number
           expect(typeof transformed.cycle_id).toBe('number')
           
-          // Verify cycle_id is a positive integer
+          // Verify cycle_id is a non-zero signed integer
           expect(Number.isInteger(transformed.cycle_id)).toBe(true)
-          expect(transformed.cycle_id).toBeGreaterThan(0)
+          expect(transformed.cycle_id).not.toBe(0)
           
           // Verify cycle_id matches original
           expect(transformed.cycle_id).toBe(apiResponse.id)
@@ -301,7 +301,7 @@ describe('Property 7: Cycle API Response Parsing', () => {
     fc.assert(
       fc.property(
         fc.record({
-          id: fc.integer({ min: 1, max: 2147483647 }),
+          id: fc.integer().filter(n => n !== 0),
           created_at: validISODate(),
           score: fc.record({
             strain: fc.constantFrom(null, undefined),
@@ -332,7 +332,7 @@ describe('Property 7: Cycle API Response Parsing', () => {
           // But cycle_id should still be valid
           expect(typeof transformed.cycle_id).toBe('number')
           expect(Number.isInteger(transformed.cycle_id)).toBe(true)
-          expect(transformed.cycle_id).toBeGreaterThan(0)
+          expect(transformed.cycle_id).not.toBe(0)
           
           return true
         }
@@ -347,14 +347,14 @@ describe('Property 7: Cycle API Response Parsing', () => {
  * 
  * For all valid recovery API responses with integer cycle_id:
  * - Parsing must succeed without errors
- * - cycle_id must be preserved as a positive integer
+ * - cycle_id must be preserved as a non-zero signed integer
  */
 describe('Property 8: Recovery API Response Parsing', () => {
   it('should parse recovery API responses with integer cycle identifiers', () => {
     fc.assert(
       fc.property(
         fc.record({
-          cycle_id: fc.integer({ min: 1, max: 2147483647 }),
+          cycle_id: fc.integer().filter(n => n !== 0),
           created_at: validISODate(),
           score: fc.record({
             recovery_score: fc.option(fc.integer({ min: 0, max: 100 })),
@@ -381,9 +381,9 @@ describe('Property 8: Recovery API Response Parsing', () => {
           // Verify cycle_id is preserved as number
           expect(typeof transformed.cycle_id).toBe('number')
           
-          // Verify cycle_id is a positive integer
+          // Verify cycle_id is a non-zero signed integer
           expect(Number.isInteger(transformed.cycle_id)).toBe(true)
-          expect(transformed.cycle_id).toBeGreaterThan(0)
+          expect(transformed.cycle_id).not.toBe(0)
           
           // Verify cycle_id matches original
           expect(transformed.cycle_id).toBe(apiResponse.cycle_id)
@@ -399,7 +399,7 @@ describe('Property 8: Recovery API Response Parsing', () => {
     fc.assert(
       fc.property(
         fc.record({
-          cycle_id: fc.integer({ min: 1, max: 2147483647 }),
+          cycle_id: fc.integer().filter(n => n !== 0),
           created_at: validISODate(),
           score: fc.record({
             recovery_score: fc.constantFrom(null, undefined),
@@ -433,7 +433,7 @@ describe('Property 8: Recovery API Response Parsing', () => {
           // But cycle_id should still be valid
           expect(typeof transformed.cycle_id).toBe('number')
           expect(Number.isInteger(transformed.cycle_id)).toBe(true)
-          expect(transformed.cycle_id).toBeGreaterThan(0)
+          expect(transformed.cycle_id).not.toBe(0)
           
           return true
         }
@@ -513,7 +513,7 @@ describe('Property 13: Malformed API Response Error Handling', () => {
         fc.oneof(
           fc.string(),
           fc.float().filter(n => !Number.isInteger(n)), // Only non-integer floats
-          fc.integer({ max: 0 }), // Non-positive integers
+          fc.constantFrom(0, Number.MIN_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER + 1),
           fc.constant(null),
           fc.constant(undefined)
         ),
@@ -540,7 +540,7 @@ describe('Property 13: Malformed API Response Error Handling', () => {
         fc.oneof(
           fc.string(),
           fc.float().filter(n => !Number.isInteger(n)), // Only non-integer floats
-          fc.integer({ max: 0 }), // Non-positive integers
+          fc.constantFrom(0, Number.MIN_SAFE_INTEGER - 1, Number.MAX_SAFE_INTEGER + 1),
           fc.constant(null),
           fc.constant(undefined)
         ),
@@ -591,8 +591,8 @@ describe('Property 13: Malformed API Response Error Handling', () => {
       { value: 'not-a-uuid', type: 'sleep' as const, expectedInError: 'UUID' },
       { value: 'abc', type: 'cycle' as const, expectedInError: 'number' },
       { value: 3.14, type: 'cycle' as const, expectedInError: 'integer' },
-      { value: -5, type: 'cycle' as const, expectedInError: 'positive' },
-      { value: 0, type: 'recovery' as const, expectedInError: 'positive' }
+      { value: Number.MIN_SAFE_INTEGER - 1, type: 'cycle' as const, expectedInError: 'non-zero safe integer' },
+      { value: 0, type: 'recovery' as const, expectedInError: 'non-zero safe integer' }
     ]
     
     testCases.forEach(({ value, type, expectedInError }) => {
