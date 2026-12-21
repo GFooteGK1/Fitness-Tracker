@@ -84,6 +84,31 @@ export const sociusTodayTool = {
   },
 } as const
 
+export const startSociusMorningCheckInTool = {
+  name: 'start_socius_morning_check_in',
+  title: 'Start morning check-in',
+  description: 'Start or show today’s morning check-in when the athlete wants to check in. Call with no arguments to offer the form and five questions. In chat or voice, collect only missing ratings. This does not save answers or request a workout.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  _meta: { ui: { resourceUri: sociusTodayResource.uri, visibility: ['model'] } },
+} as const
+
+// Keep the chat launch separate from the app's private, offset-aware hydration.
+export const morningCheckInPrompt = {
+  async call(input: unknown) {
+    if (input !== undefined && (!contextObject(input) || Object.keys(input).length)) {
+      throw new CoachingContextError(400, 'Start the morning check-in without arguments. No ratings were saved.')
+    }
+    const fields = dailyCheckInSchema.required
+    const scale = 'Rate each from 1 (worst) to 5 (best). A 5 means very low stress, fatigue and soreness, very good sleep and very high motivation.'
+    return {
+      content: [{ type: 'text' as const, text: 'How are you feeling this morning? ' + scale
+        + ' Use the form or reply in this order — ' + fields.join(', ') + '. Nothing has been saved by this request.' }],
+      structuredContent: { fields, scale, saved: false },
+    }
+  },
+}
+
 export const saveSociusTodayCheckInTool = {
   name: 'save_socius_today_check_in',
   title: 'Save Today check-in',
