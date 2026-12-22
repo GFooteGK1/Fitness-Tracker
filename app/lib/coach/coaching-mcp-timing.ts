@@ -31,7 +31,8 @@ export type CoachingMcpTiming = NonNullable<ReturnType<typeof startCoachingMcpTi
 /** One bounded metadata record per completed request. This deadline is unset by default. */
 export function startCoachingMcpTiming() {
   const enteredAtMs = Date.now()
-  const remainingMs = Date.parse(process.env.SOCIUS_MCP_TIMING_UNTIL ?? '') - enteredAtMs
+  const deadline = Date.parse(process.env.SOCIUS_MCP_TIMING_UNTIL ?? '')
+  const remainingMs = deadline - enteredAtMs
   if (!(remainingMs > 0 && remainingMs <= 10 * 60_000)) return
   const requestId = randomUUID()
   const started = performance.now()
@@ -51,6 +52,7 @@ export function startCoachingMcpTiming() {
       stage = classify(message)
     },
     finish() {
+      if (Date.now() >= deadline) return
       const respondedAfterMs = elapsed()
       try {
         console.info(JSON.stringify({ event: 'socius_mcp_timing', requestId, stage,

@@ -6,7 +6,7 @@ import { CoachingContextError } from '@/app/lib/coach/coaching-context'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export async function POST(request: Request) {
-  const timing = startCoachingMcpTiming()
+  const timing = request.method === 'POST' ? startCoachingMcpTiming() : undefined
   try {
     const discovery = coachingOAuthDiscovery()
     if (request.method === 'POST' && !request.headers.has('authorization')) return coachingOAuthError(new CoachingContextError(401, 'Socius connection authorization required'), discovery)

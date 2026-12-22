@@ -191,9 +191,9 @@ it('preserves unauthenticated, revoked, wrong-owner, wrong-origin and parser rej
     expect(await signature(await entry.call())).toEqual(baseline)
   }
   const events = logs()
-  expect(events).toHaveLength(cases.length)
+  expect(events).toHaveLength(cases.length - 1)
   expect(events.every(event => event.stage === 'unobserved' && event.parsedAfterMs === null)).toBe(true)
-  expect(events.map(event => event.authCompletedAfterMs !== null)).toEqual(cases.map(entry => entry.authCompleted))
+  expect(events.map(event => event.authCompletedAfterMs !== null)).toEqual(cases.slice(0, -1).map(entry => entry.authCompleted))
   expect(fixture.from).not.toHaveBeenCalled()
 })
 
@@ -202,4 +202,19 @@ it('returns the same successful response even when the log sink throws', async (
   enable()
   vi.mocked(console.info).mockImplementationOnce(() => { throw new Error('Synthetic log sink unavailable') })
   expect(await signature(await post(launch()))).toEqual(baseline)
+})
+
+it('stops emitting at the cutoff even for a request that entered earlier', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const start = Date.parse('2026-12-22T00:00:00Z')
+    vi.setSystemTime(start)
+    vi.stubEnv('SOCIUS_MCP_TIMING_UNTIL', new Date(start + 500).toISOString())
+    const pending = post(launch())
+    vi.setSystemTime(start + 501)
+    expect((await pending).status).toBe(200)
+    expect(logLines).toHaveLength(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })
