@@ -107,7 +107,7 @@ describe('monthly training adherence', () => {
       '2026-10-15', 'America/Chicago', '2026-10-15')
     expect(result.status).toBe('available')
     expect(result.totals).toEqual({
-      acceptedPlanDays: 6, observedDaysWithoutVerifiedSchedule: 9,
+      acceptedPlanDays: 6, chatSessionsThroughDate: 0, observedDaysWithoutVerifiedSchedule: 9,
       scheduledThroughDate: 6, savedLegacySessionsThroughDate: 6, upcoming: 1, completedLinked: 1,
       completedLate: 1, completedOutsideMonth: 0,
       completedAfterObservationDate: 1, completedCarriedForward: 0, skipped: 1, noLinkedRecord: 1,

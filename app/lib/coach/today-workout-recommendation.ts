@@ -49,6 +49,9 @@ function previewMovement(value: unknown): string | null {
 }
 
 function sessionDetails(prescription: ContextRow): string[] {
+  if (prescription.format === 'chat_week_v1' && Array.isArray(prescription.work)) {
+    return [String(prescription.scheduledMinutes) + ' min', ...prescription.work.map(String)]
+  }
   if (prescription.format === REVIEWED_SESSION_FORMAT) {
     const session = parseReviewedSession(prescription)
     if (!session) return ['The saved workout details could not be read.']

@@ -74,7 +74,7 @@ export async function readMonthlyTrainingReview(db: SupabaseClient, ownerId: str
         : adherence.baselineLink === 'unknown' ? 'goal_binding_unavailable' : 'comparable_observations_not_read' },
     interpretations: {
       dailyProgramming: 'Decisions use presented Today days. Linked coverage uses accepted non-rest days. Keep reviewed weeks separate. Reported means evidence exists, not exact compliance. Missing quantities, unreported work and pre-journal days are unknown. Corrected mappings require review.',
-      adherence: 'Linked workouts establish session follow-through only. Reviewed sets compare reported bilateral fixed-rep working sets at prescribed set numbers in linked v3 sessions without optional tails. Extra sets and intensity are outside this comparison. Unreported work is unknown.',
+      adherence: 'Chat weeks count toward dated coverage. Report chatSessionsThroughDate separately from linked session follow-through. Never infer completion from a matching date. Reviewed sets compare reported bilateral fixed-rep working sets at prescribed set numbers in linked v3 sessions without optional tails. Extra sets and intensity are outside this comparison. Unreported work is unknown.',
       exposure: 'Report counted totals once. Do not sum muscle rows. Keep partial weeks visible. For coverage.notCounted show the date, “logged, not counted yet” and the reason. Missing evidence is unknown, never zero.',
       outcomes: 'Improvement requires dated baseline and follow-up results with the same goal, protocol, unit and method. Keep jump and sprint measurements from different or unknown methods separate. Never infer progress from exposure or completion.',
     },

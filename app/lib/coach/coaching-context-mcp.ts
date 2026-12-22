@@ -1,4 +1,5 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import { chatWeekHandler, chatWeekInstructions, chatWeekTools } from './chat-week-tools'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CallToolRequestSchema, ErrorCode, ListResourcesRequestSchema, ListToolsRequestSchema, McpError, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { formatUTCAsLocalDateWithOffset } from '../timezone-utils'
@@ -110,6 +111,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     ? createSociusProjectFeedbackDraftTool(authorize, policy) : null
   const activities = activityRecordTools.filter(tool => writesEnabled || tool.annotations.readOnlyHint)
   const reviewed = activityEnabled && writesEnabled && isSupervisedProgrammingEnabled() ? reviewedTrainingTools : []
+  const weeks = activityEnabled && writesEnabled && createDraftStorageClient ? chatWeekTools : []
   const server = new Server({ name: 'socius-coaching-context', version: '1.0.0' }, {
     capabilities: { tools: {}, ...(today ? { resources: {} } : {}) },
     instructions: 'ChatGPT is the operating interface: the selected LLM interprets, coaches, authors programming and orchestrates. Socius stores context and validates typed operations.'
@@ -122,6 +124,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       + (coachingRequirements ? coachingRequirementInstructions : '')
       + (linkedGoal ? linkedCoachingGoalInstructions : '')
       + (reviewed.length ? reviewedTrainingInstructions : '')
+      + (weeks.length ? chatWeekInstructions : '')
       + (saveCheckIn ? ' Treat a daily draft, accepted week and logged session as separate records.' : '')
       + (writesEnabled ? ' A clear request to log consumed food is authorization to use create_meal, including for dictated or photo-interpreted meals. Keep the athlete’s stated calories, amounts and meal label in the record. Mark inferred values as estimates. Ask only for details you need to avoid a misleading entry. Use amend_meal for an explicit correction. Report a save only after confirmed readback; previews, analyses and hypothetical meals do not update the log.' : ''),
   })
@@ -131,6 +134,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       ...(coachingRequirements ? [coachingProfileTool, saveCoachingRequirementTool] : []),
       ...(linkedGoal ? [correctLinkedCoachingGoalTool] : []),
       ...reviewed,
+      ...weeks,
       ...(sessionDraft?.accept ? [acceptTodaySessionTool] : []),
       ...(sessionDraft ? [prepareTodaySessionDraftTool] : []), ...(feedbackDraft ? [draftSociusProjectFeedbackTool] : []), ...activities].map(descriptor => (
       { ...descriptor, ...(descriptor.name === 'create_workout' ? sessionDraft?.accept
@@ -171,6 +175,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
       throw new McpError(ErrorCode.InvalidParams, 'Today session linking is unavailable')
     }
     const training = reviewed.find(descriptor => descriptor.name === name)
+    const week = weeks.find(descriptor => descriptor.name === name)
     const selected = {
       [coachingContextTool.name]: tool,
       [draftSociusProjectFeedbackTool.name]: feedbackDraft,
@@ -196,12 +201,14 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
     }
     const handler = Object.hasOwn(selected, name) ? selected[name as keyof typeof selected]
       : record ? createActivityRecordTool(authorize, policy, record.name)
-        : training ? createReviewedTrainingTool(authorize, policy, training) : null
+        : training ? createReviewedTrainingTool(authorize, policy, training)
+          : week && createDraftStorageClient ? chatWeekHandler(week, authorizeDraftStorage, createDraftStorageClient) : null
     if (!handler) throw new McpError(ErrorCode.InvalidParams, 'Unknown tool')
     try {
       return await handler.call(request.params.arguments)
     } catch (error) {
-      const fallback = training && !training.annotations.readOnlyHint
+      const fallback = week ? 'Week result unconfirmed. Reopen review_training_week before retrying with identical arguments.'
+        : training && !training.annotations.readOnlyHint
         ? 'Save not confirmed. Read the reviewed record and retain the original request for recovery.'
         : 'Coaching context is unavailable'
       return { isError: true, content: [{ type: 'text', text: error instanceof CoachingContextError ? error.message : fallback }],

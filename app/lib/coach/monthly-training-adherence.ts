@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { mondayFor, projectChatWeek } from './chat-training-week'
 import { formatUTCAsLocalDateInZone, formatUTCAsLocalDateWithOffset, getZonedDateWindow } from '../timezone-utils'
 import { contextObject } from './coaching-context'
 import { decodeCoachWeeklyIntent } from './rolling-weekly-api'
@@ -38,6 +39,7 @@ type Slot = {
 function counts() {
   return {
     acceptedPlanDays: 0,
+    chatSessionsThroughDate: 0,
     observedDaysWithoutVerifiedSchedule: 0,
     scheduledThroughDate: 0,
     savedLegacySessionsThroughDate: 0,
@@ -230,6 +232,27 @@ export async function readMonthlyTrainingAdherence(database: SupabaseClient, use
     return unavailable('accepted_plan_timeline_invalid')
   }
   const days = Array.from({ length: window.days }, (_, index) => Date.parse(startDate) + index * DAY_MS)
+  const mondays = [...new Set(days.map(day => mondayFor(dateKey(day))))]
+  const chatQuery = database.from('chat_training_weeks')
+    .select('user_id,starts_on,version,week,basis,revision,activated_at', { count: 'exact' })
+    .eq('user_id', userId).in('starts_on', mondays).lt('activated_at', observation.endUtcExclusive)
+  if (readAt) chatQuery.lte('activated_at', readAt)
+  const chat = await Promise.resolve(chatQuery.limit(mondays.length)).catch(() => null)
+  if (!chat || chat.error || !Array.isArray(chat.data) || chat.data.length !== chat.count) return unavailable('chat_schedule_unavailable')
+  const chatDays = new Map<string, boolean>()
+  for (const row of chat.data) {
+    if (row.user_id !== userId || !mondays.includes(row.starts_on)) return unavailable('chat_schedule_invalid')
+    const schedule = projectChatWeek(row, row.starts_on)
+    if (!schedule) return unavailable('chat_schedule_invalid')
+    const { effectiveFrom, endsOn } = schedule.scheduleWindow
+    for (const day of days) {
+      const date = dateKey(day)
+      if (date >= effectiveFrom && date <= endsOn) {
+        if (chatDays.has(date)) return unavailable('chat_schedule_conflicting')
+        chatDays.set(date, schedule.sessions.some(session => session.scheduled_date === date))
+      }
+    }
+  }
   const activePlans = new Map<string, Plan[]>()
   for (const instant of days) {
     const date = dateKey(instant)
@@ -273,7 +296,14 @@ export async function readMonthlyTrainingAdherence(database: SupabaseClient, use
       gaps.add('overlapping_accepted_programs')
       continue
     }
-    if (!applicable.length) continue
+    if (!applicable.length) {
+      if (chatDays.has(date)) {
+        coveredDays.add(date)
+        baselineLinks.add(null)
+      }
+      continue
+    }
+    chatDays.delete(date) // A later native plan owns its overlapping dates.
     const schedule = schedules.get(applicable[0].id)
     if (!schedule) continue
     if (date <= observedThroughDate) baselineLinks.add(schedule.baselineLinked)
@@ -315,6 +345,9 @@ export async function readMonthlyTrainingAdherence(database: SupabaseClient, use
       if (coveredDays.has(date)) add('acceptedPlanDays')
       else add('observedDaysWithoutVerifiedSchedule')
     }
+    // Chat plans guide Today. Only independently linked execution sessions
+    // belong in the reviewed-workout completion denominator.
+    if (chatDays.get(date)) add(date <= observedThroughDate ? 'chatSessionsThroughDate' : 'upcoming')
     for (const slot of slotDays.get(date) ?? []) {
       if (date > observedThroughDate) {
         add('upcoming')

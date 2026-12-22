@@ -586,7 +586,7 @@ ${mcpHostBridgeScript}
         const list = byId('current-week-days');
         const status = byId('current-week-status');
         card.hidden = !week || (week.status === 'none' && today.schedule?.status === 'none');
-        const labels = { planned: 'Planned', completed: 'Completed · linked', skipped: 'Skipped', unverified: 'Link unverified' };
+        const labels = { planned: 'Planned', completed: 'Completed · linked', skipped: 'Skipped', unverified: 'Link unverified', prior: 'Before activation' };
         const days = week?.days;
         const dateOf = date => new Date(date + 'T12:00:00Z');
         const verified = week?.status === 'accepted' && Array.isArray(days) && days.length === 7
@@ -612,7 +612,7 @@ ${mcpHostBridgeScript}
         status.textContent = 'Accepted · ' + format.format(dateOf(week.startsOn)) + ' – ' + format.format(dateOf(week.endsOn));
         list.replaceChildren(...days.map(day => {
           const item = element('li');
-          const rest = day.status === 'rest';
+          const rest = day.status === 'rest' || day.status === 'prior';
           const heading = element(rest ? 'div' : 'summary', null, 'week-day');
           const when = element('span');
           const time = element('time', weekday.format(dateOf(day.date)));
@@ -624,7 +624,12 @@ ${mcpHostBridgeScript}
           }
           heading.append(when);
           if (rest) {
-            heading.append(element('span', 'Rest', 'muted'));
+            const note = element('span', day.status === 'prior' ? labels.prior : 'Rest', 'muted');
+            if (day.status === 'rest' && day.focus) {
+              if (day.title && day.title.toLowerCase() !== 'rest') note.append(element('strong', day.title));
+              note.append(element('span', day.focus));
+            }
+            heading.append(note);
             item.append(heading);
           } else {
             const session = element('span');

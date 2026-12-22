@@ -104,6 +104,7 @@ export const trainingProgressScript = String.raw`
           if (adherence?.status === 'no_accepted_plan') return 'No accepted plan · no adherence rate';
           if (adherence?.status === 'partial') return 'Partial schedule · no adherence rate';
           if (adherence?.status !== 'available' || !follow) return 'Schedule unavailable';
+          if (follow.sessionsDueForReview === 0 && adherence.totals?.chatSessionsThroughDate) return 'Chat plan · see daily decisions';
           if (follow.sessionsDueForReview === 0) return 'No sessions due for review';
           if (!Number.isInteger(follow.linkedCompletions) || !Number.isInteger(follow.sessionsDueForReview)) return 'Schedule unavailable';
           return follow.linkedCompletions + ' of ' + follow.sessionsDueForReview + ' due sessions linked';
@@ -185,6 +186,7 @@ export const trainingProgressScript = String.raw`
           const totals = adherence?.totals;
           for (const [key, label] of Object.entries({
             openToday: 'Open today', upcoming: 'Upcoming', skipped: 'Skipped', noLinkedRecord: 'No linked workout',
+            chatSessionsThroughDate: 'Planned in chat · tracked separately',
             unfinalizedEvidence: 'Awaiting completion', unverifiedCompletion: 'Unverified completion',
             completedOutsideMonth: 'Completed outside this month', observedDaysWithoutVerifiedSchedule: 'Days without a verified schedule',
           })) {

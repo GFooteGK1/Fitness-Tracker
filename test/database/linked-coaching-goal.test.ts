@@ -83,6 +83,7 @@ describe('linked timed goal correction under disposable PostgreSQL owner claims'
         key === 'training_constraints' ? 'constraint' : 'goal', expected[key].version, JSON.stringify(values[key]), randomUUID()])
     }
     await f.db.exec(sqlFile('supabase/migrations/20261220224700_linked_coaching_goal.sql'))
+    await f.db.exec(sqlFile('supabase/migrations/20261222133000_chat_training_weeks.sql'))
   }, 30_000)
   afterAll(async () => { await f?.db.close() })
   function tool(subject = owner, db = sourceClient(f.db, subject)) {

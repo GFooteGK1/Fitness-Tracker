@@ -22,6 +22,7 @@ const newPending = [
   '20261210233500_chatgpt_nutrition_weigh_ins.sql',
   '20261220224700_linked_coaching_goal.sql',
   '20261221151500_daily_programming.sql',
+  '20261222133000_chat_training_weeks.sql',
 ]
 // Offline comparison only. This never connects to a database or repairs history.
 function pending(local: string[], applied: { version: string; name: string }[]) {

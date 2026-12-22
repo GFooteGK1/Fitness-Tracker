@@ -30,6 +30,8 @@ beforeAll(async () => {
     VALUES ($1, $2, 'usual', 'usual', 'usual', 'usual', 'usual', $3)`, [owner,date, { date, revision: legacyRevision,
     draft: { date, dayType: 'rest', warmUp: [], mainWork: [], supportingWork: [], cooldown: [] }, editFeedback: [] }])
   await sql.exec(sqlFile('supabase/migrations/20261221151500_daily_programming.sql'))
+  await sql.exec(sqlFile('supabase/migrations/20260923010000_coaching_write_pause.sql'))
+  await sql.exec(sqlFile('supabase/migrations/20261222133000_chat_training_weeks.sql'))
 }, 30_000)
 afterAll(async () => { await sql?.close() })
 
