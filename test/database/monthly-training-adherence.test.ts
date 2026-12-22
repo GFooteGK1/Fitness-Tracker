@@ -21,6 +21,7 @@ vi.mock('@/app/lib/auth/supabase-server', () => ({ createServerClient: vi.fn() }
 beforeAll(async () => {
   fixture = await supervisedLifecycleFixture(false, true, false, '2026-10-05', '2026-10-04T21:00:00Z')
   await fixture.db.exec(sqlFile('supabase/migrations/20260926120000_workout_save_recovery.sql'))
+  await fixture.db.exec(sqlFile('supabase/migrations/20261222133000_chat_training_weeks.sql'))
 }, 30_000)
 afterAll(async () => { await fixture?.db.close() })
 

@@ -42,11 +42,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v23.html',
   'ui://socius/today-v24.html',
   'ui://socius/today-v25.html',
+  'ui://socius/today-v26.html',
 ]
 
 export const sociusTodayResource = {
   // ChatGPT caches by URI. v25 restores the morning check-in form.
-  uri: 'ui://socius/today-v26.html',
+  uri: 'ui://socius/today-v27.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -276,8 +277,13 @@ function projectCurrentWeek(context: CoachingContext, schedule: ReturnType<typeo
   for (let index = 0; index < 7; index++) {
     const date = formatUTCAsLocalDateWithOffset(new Date(start + index * 86_400_000).toISOString(), 0)
     const row = acceptedSessions.find(session => session.scheduled_date === date)
+    if (window.effectiveFrom && date < window.effectiveFrom) {
+      days.push({ date, status: 'prior', title: 'Before activation', details: [] } as const)
+      continue
+    }
     if (!row) {
-      days.push({ date, status: 'rest' } as const)
+      const note = window.restDays?.find(day => day.date === date)
+      days.push({ date, status: 'rest', ...(note ? { title: note.title, focus: note.guidance } : {}) } as const)
       continue
     }
     const session = projectScheduledSession(row)

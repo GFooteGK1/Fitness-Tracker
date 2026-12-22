@@ -157,13 +157,14 @@ function buildEvidence(context: Context, assessment: Extract<Context['dailyCheck
   const alreadyTrainedToday = today.lastWorkout.date === context.localDate || acceptedSessions.some(session => session.status === 'completed')
     || history.workouts.some(workout => workout.date === context.localDate)
   const daySchedule = dayScheduleFor(context.localDate, context.acceptedProgramming)
+  const restDay = context.acceptedProgramming?.scheduleWindow?.restDays?.find(day => day.date === context.localDate)
   return {
     date: context.localDate, window: work.window, goals, ...history, playbook,
     checkIn: assessment.checkIn, checkInScale: assessment.scale,
     requirements: currentRequirements(context.requirements), alreadyTrainedToday,
     todayWorkStatus: alreadyTrainedToday ? 'recorded' as const : today.lastWorkout.status === 'unavailable' ? 'unknown' as const : 'no_records' as const,
     daySchedule, hasPlannedSession: daySchedule === 'planned',
-    acceptedSession: { planId, sessions: acceptedSessions },
+    acceptedSession: { planId, sessions: acceptedSessions, ...(restDay ? { restDay } : {}) },
   }
 }
 

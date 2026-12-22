@@ -318,6 +318,9 @@ function readDailySafety(db: SupabaseClient, owner: string, context: CoachingCon
   if (!context.acceptedProgramming) {
     return context.gaps.includes('accepted_plan_missing') ? { status: 'clear' } : { status: 'unavailable' }
   }
+  const base = context.acceptedProgramming.chatSafetyBase
+  if (base !== undefined) return base === null ? { status: 'clear' }
+    : readActivePlanSafety(db, owner, base.programId, base.planId, context.readCompletedAt)
   const program: unknown = context.acceptedProgramming.program
   const plan: unknown = context.acceptedProgramming.plan
   if (!contextObject(program) || typeof program.id !== 'string' || !contextObject(plan) || typeof plan.id !== 'string') {

@@ -488,7 +488,8 @@ describe('SociusFit dashboard', () => {
   it('shows all seven dated slots and expands only the selected workout without sending a message', async () => {
     const days = ['completed', 'rest', 'unverified', 'skipped', 'planned', 'rest', 'planned'].map((status, index) => ({
       date: '2026-11-' + (16 + index), status,
-      ...(status === 'rest' ? {} : { title: 'Bench <img src=x>', details: ['155 lb · 3, 4, 5, 6, 7 reps'] }),
+      ...(status === 'rest' ? { title: 'Full rest', focus: 'Skip intervals.' }
+        : { title: 'Bench <img src=x>', details: ['155 lb · 3, 4, 5, 6, 7 reps'] }),
     }))
     const { element, requests } = mountWidget(initialRecommendation, todayClock(), {
       currentWeek: { status: 'accepted', startsOn: days[0].date, endsOn: days[6].date, days },
@@ -498,6 +499,8 @@ describe('SociusFit dashboard', () => {
     expect(list.children).toHaveLength(7)
     expect(list.querySelector('[aria-current="date"] time')?.getAttribute('datetime')).toBe(date)
     expect(list.children[1].querySelector('details')).toBeNull()
+    expect(list.children[1].textContent).toContain('Full rest')
+    expect(list.children[1].textContent).toContain('Skip intervals.')
     expect(list.querySelector('img')).toBeNull()
     expect(list.textContent).toContain('Link unverified')
     expect(list.textContent).toContain('Completed · linked')

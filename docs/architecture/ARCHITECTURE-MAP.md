@@ -1,5 +1,10 @@
 # SociusFit Architecture Map
 
+[ADR-0065](../decisions/ADR-0065-chat-training-weeks.md) proposes a weekly
+calendar for athlete-approved chat drafts. The MCP server verifies the owner.
+Postgres pins one revision per week. Today reads the effective dates and keeps
+supervised evidence separate. Monthly review reports chat sessions separately.
+
 [ADR-0064](../decisions/ADR-0064-daily-programming-adherence.md) proposes an
 append-only journal of actionable Today versions. The verified Today server
 pins acceptance. The existing workout capture transaction links only explicitly

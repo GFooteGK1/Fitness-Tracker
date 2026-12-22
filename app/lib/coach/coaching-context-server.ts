@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { mondayFor, projectChatWeek } from './chat-training-week'
 import { readWhoopCycleEnergy } from '../whoop/cycle-energy'
 import { formatUTCAsLocalDateWithOffset, localDateToUTCStart } from '../timezone-utils'
 import { fetchCoachEvidenceContext } from './evidence-context'
@@ -87,7 +88,12 @@ async function readRows(db: SupabaseClient, owner: string, table: string, column
 const memoryFields = 'id,user_id,memory_key,kind,content,version,status,confirmed_at,provenance,effective_from,effective_until,review_after,last_reviewed_at'
 const providerTimingFields = 'provider_created_at,provider_updated_at,provider_interval_start,provider_interval_end,provider_timezone_offset,provider_score_state,timing_ingested_at,timing_mapping_version,timing_provenance'
 const planFields = 'id,user_id,program_id,version,status,plan_mode,window_start,window_end,reference_version,policy_version,intent,input_snapshot,accepted_at,created_at'
-type ScheduleWindow = { startsOn: string; endsOn: string }
+type ScheduleWindow = {
+  startsOn: string
+  endsOn: string
+  effectiveFrom?: string
+  restDays?: Array<{ date: string; title: string; guidance: string }>
+}
 interface SavedProgramming {
   program: ContextRow; plan: ContextRow; sessions: ContextRow[]; savedRationale: ContextRow | null; rationaleSourceStatus: ContextSource['status']
   scheduleWindow: ScheduleWindow | null
@@ -113,6 +119,9 @@ export function readRecoverySources(db: SupabaseClient, owner: string) {
 async function readSources(db: SupabaseClient, owner: string, asOf: string, localDate: string) {
   const [recovery, ...entries] = await Promise.all([
     readRecoverySources(db, owner),
+    readRows(db, owner, 'chat_training_weeks', 'user_id,starts_on,version,week,basis,revision,activated_at',
+      query => query.eq('starts_on', mondayFor(localDate)).order('version', { ascending: false }), 1, true)
+      .then(value => ['chatWeek', value] as const),
     ...REQUIREMENT_KEYS.map(async key => [key, await readRows(db, owner, 'coach_memories', memoryFields,
       query => query.eq('memory_key', key).order('version', { ascending: false }), 1, true)] as const),
     readRows(db, owner, 'user_profiles', 'user_id,fitness_goals,created_at,updated_at').then(value => ['profile', value] as const),
@@ -267,16 +276,38 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
     || stableStringify(whoopEnergy) !== stableStringify(afterEnergy)) {
     throw new CoachingContextError(409, 'Training sources changed during retrieval; retry')
   }
-  const programming = programmingRead.value
+  const baseProgramming = programmingRead.value
   let performedWork: ReturnType<typeof buildExternalPerformedWorkContext> | null = null
   try { performedWork = history ? buildExternalPerformedWorkContext(history) : null } catch { /* Preserve unavailable evidence as an explicit gap. */ }
   const readCompletedAt = new Date().toISOString()
   if (formatUTCAsLocalDateWithOffset(readCompletedAt, tzOffset) !== localDate
     || (evidence && (evidence.scope.activeProgramId !== (program?.id ?? null)
-      || (programming && evidence.scope.activePlanVersionId !== programming.plan.id)))) {
+      || (baseProgramming && evidence.scope.activePlanVersionId !== baseProgramming.plan.id)))) {
     throw new CoachingContextError(409, 'Training sources changed during retrieval; retry')
   }
   const gaps: string[] = []
+  // Overlay a verified calendar week only after checking the original program
+  // and both snapshots. Its revision binds daily drafts, never safety history.
+  let programming = baseProgramming
+  let chatSafetyBase: { programId: string; planId: string } | null | undefined
+  const row = sources.chatWeek.rows[0]
+  if (!['available', 'missing'].includes(sources.chatWeek.status)) {
+    gaps.push('chat_week_unavailable')
+    programming = null
+  } else if (row?.activated_at != null) {
+    const chat = projectChatWeek(row, mondayFor(localDate))
+    const basis = contextObject(row.basis) ? row.basis : null
+    if (!chat || !basis || (!baseProgramming && programmingRead.status !== 'missing')) {
+      programming = null
+      gaps.push('chat_week_conflict')
+    } else if (basis.basePlanId !== (baseProgramming?.plan.id ?? null)) {
+      gaps.push('chat_week_superseded')
+    } else if (localDate >= chat.scheduleWindow.effectiveFrom) {
+      chatSafetyBase = baseProgramming
+        ? { programId: String(baseProgramming.program.id), planId: String(baseProgramming.plan.id) } : null
+      programming = chat
+    }
+  }
   if (dailyCheckIn.status === 'unavailable') gaps.push('daily_check_in_unavailable')
   const coachingReference = coachingReferencePointer()
   if (coachingReference.status !== 'available') gaps.push('coaching_reference_unpublished')
@@ -303,10 +334,11 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
   if (sources.revision.status !== 'available') gaps.push(`context_revision_${sources.revision.status}`)
   else if (!Number.isSafeInteger(revision) || Number(revision) < 0) gaps.push('context_revision_invalid')
   if (sources.program.rows.length > 1) gaps.push('conflicting_active_programs')
-  if (!programming) gaps.push(`accepted_plan_${programmingRead.status}`)
+  if (!programming) gaps.push(gaps.some(g => g.startsWith('chat_week_'))
+    ? 'accepted_plan_unavailable' : `accepted_plan_${programmingRead.status}`)
   const todaySessions = programming?.sessions.filter(row => row.scheduled_date === localDate) ?? []
   if (programming && !todaySessions.length) gaps.push('no_saved_session_for_local_date')
-  if (programming && !programming.savedRationale) gaps.push('saved_plan_rationale_missing_or_unavailable')
+  if (programming && !programming.savedRationale && chatSafetyBase === undefined) gaps.push('saved_plan_rationale_missing_or_unavailable')
   if (!evidence || !evidence.coverage.complete) gaps.push('evidence_incomplete_or_unavailable')
   if (!performedWork || !performedWork.coverage.complete) gaps.push('performed_work_incomplete_or_unavailable')
   if (proposals.status === 'unavailable' || proposals.status === 'truncated') gaps.push(`proposals_${proposals.status}`)
@@ -326,6 +358,7 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
       revision: Number.isSafeInteger(revision) && Number(revision) >= 0 ? revision : null },
     requirements, dailyCheckIn, profile: sources.profile.status === 'available' ? sources.profile.rows[0] : null,
     acceptedProgramming: programming ? { program: { ...programming.program, direction: projectCoachingDirection(programming.program.direction) }, plan, todaySessions,
+      ...(chatSafetyBase !== undefined ? { chatSafetyBase } : {}),
       savedRationale: programming.savedRationale ? projectCoachingProposal(programming.savedRationale) : null, rationaleSourceStatus: programming.rationaleSourceStatus,
       totalSavedSessions: programming.sessions.length, scheduleWindow: programming.scheduleWindow, inputSnapshotAuthority: 'historical_at_acceptance' as const } : null,
     proposals: { ...proposals, items: proposals.items.map(projectCoachingProposal) }, performedWork, evidence: reasoningEvidence, metricsAndAssessments, recovery, gaps,

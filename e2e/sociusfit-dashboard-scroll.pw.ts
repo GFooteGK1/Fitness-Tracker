@@ -175,7 +175,8 @@ for (const theme of ['light', 'dark']) {
     const saved = toolResults.open_socius_today
     const currentWeek = { status: 'accepted', startsOn: date, endsOn: '2026-11-29', days: [
       { date, ...saved.today.sessions[0] },
-      ...[24, 25, 26, 27, 28, 29].map(day => ({ date: '2026-11-' + day, status: 'rest' })),
+      { date: '2026-11-24', status: 'rest', title: 'Full rest', focus: 'Skip intervals.' },
+      ...[25, 26, 27, 28, 29].map(day => ({ date: '2026-11-' + day, status: 'rest' })),
     ] }
     let fail = false
     const widget = await openDashboard(page, request => {
@@ -187,6 +188,7 @@ for (const theme of ['light', 'dark']) {
       return defaultHostResponse(request)
     })
     await expect(widget.locator('#current-week-days > li')).toHaveCount(7)
+    await expect(widget.locator('#current-week-days > li').nth(1)).toContainText('Skip intervals.')
     await widget.locator('#current-week [aria-current="date"] summary').press('Enter')
     await expect(widget.locator('#current-week .week-dose')).toContainText('155 lb')
     await widget.locator('#show-activity').press('Enter')

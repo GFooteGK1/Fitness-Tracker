@@ -33,6 +33,7 @@ it('accepts only a reviewed week, records actuals once, and reads the linked com
   }
   try {
     await db.exec(sqlFile('supabase/migrations/20260930040000_supervised_resource_scope.sql'))
+    await db.exec(sqlFile('supabase/migrations/20261222133000_chat_training_weeks.sql'))
     await db.exec('BEGIN')
     await f.actor()
     await f.scalar('SELECT get_coach_context_revision() AS value')
