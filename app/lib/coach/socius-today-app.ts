@@ -43,11 +43,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v24.html',
   'ui://socius/today-v25.html',
   'ui://socius/today-v26.html',
+  'ui://socius/today-v27.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT caches by URI. v25 restores the morning check-in form.
-  uri: 'ui://socius/today-v27.html',
+  // ChatGPT caches by URI. v28 displays an accepted week's upcoming start.
+  uri: 'ui://socius/today-v28.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -314,6 +315,7 @@ function projectToday(context: CoachingContext, workout: WorkoutToday, pairedRec
     date: context.localDate,
     readAt: context.readCompletedAt,
     schedule,
+    ...(context.upcomingWeek ? { upcomingWeek: context.upcomingWeek } : {}),
     currentWeek: projectCurrentWeek(context, schedule),
     workoutRecommendation,
     lastWorkout,

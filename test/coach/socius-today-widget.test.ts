@@ -77,6 +77,7 @@ const trainingProgress = {
 
 function mountWidget(workoutRecommendation = initialRecommendation, browserClock = todayClock(), options: {
   schedule?: { status: string; programTitle?: string }
+  upcomingWeek?: { title: string; effectiveFrom: string }
   currentWeek?: unknown
   savedCheckIn?: CheckIn
   savedRelativeCheckIn?: typeof relativeCheckIn
@@ -178,6 +179,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
           today: {
             date: todayDate, readAt, workoutRecommendation, sessions: workoutRecommendation.sessions,
             currentWeek: options.currentWeek,
+            upcomingWeek: options.upcomingWeek,
             ...(options.legacySchedule ? { sessionStatus: workoutRecommendation.sessions.length ? 'scheduled' : 'none' } : { schedule }),
             recentWork: [], lastWorkout: { ...lastWorkout, date: options.lastWorkoutDate ?? lastWorkout.date },
             recovery: todayRecovery, workoutRecoveryKey,
@@ -483,6 +485,17 @@ describe('SociusFit dashboard', () => {
     await vi.waitFor(() => expect(element('schedule-title').textContent).toBe(title))
     if (['rest', 'none', 'unavailable'].includes(status)) expect(element('accepted-plan-details').hidden).toBe(true)
     if (!['rest', 'none'].includes(status)) expect(element('training-session').hidden).toBe(true)
+  })
+
+  it('shows the start of an accepted week without scheduling a session today', async () => {
+    const { element } = mountWidget(initialRecommendation, todayClock(), {
+      schedule: { status: 'none' }, upcomingWeek: { title: 'Winter week', effectiveFrom: '2026-11-21' },
+    })
+    await vi.waitFor(() => expect(element('schedule-title').textContent).toMatch(/^Starts .*21/))
+    expect(element('schedule-label').textContent).toBe('Accepted plan')
+    expect(element('schedule-program').textContent).toBe('Winter week')
+    expect(element('accepted-plan-details').hidden).toBe(true)
+    expect(element('schedule-next').textContent).not.toContain('before accepting')
   })
 
   it('shows all seven dated slots and expands only the selected workout without sending a message', async () => {

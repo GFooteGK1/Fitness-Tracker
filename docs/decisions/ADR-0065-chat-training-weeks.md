@@ -22,19 +22,25 @@ function. The table enforces owner-only reads and the coaching write pause.
 
 1. Call `review_training_week` for a local Monday and IANA time zone. Check the
    current context, availability, recent work, constraints and playbook.
-2. Call `save_training_week_draft` with the returned basis and seven ordered
-   days. Each edit creates a revision. Reuse a request ID only for an exact
-   retry. Drafts leave Today's schedule unchanged.
-3. Reopen the saved week with `review_training_week`. Display the exact dates,
-   dose, guidance and rationale. Request explicit approval for this revision.
-4. Call `activate_training_week` with that revision and explicit approval.
-   Read back the accepted result. The approval flag is the caller's assertion
-   of athlete consent. It cannot prove what the athlete saw. If a response is
-   interrupted, reopen the week before retrying.
+2. Show all seven dates, dose, guidance and rationale. Explain that either
+   saving or approving this plan locks the week. An explicit request for
+   either action on the exact plan shown is sufficient (Fitness-Tracker-ogl).
+3. For a new reviewed week, call `save_training_week` with the original
+   version-zero basis, unchanged content and explicit approval. The server
+   saves, verifies the stored content and activates only that revision.
+   For a draft or an edit pending review, call `save_training_week_draft`.
+   Reopen and show the exact revision. On save or approval of that revision,
+   call `activate_training_week` directly. Draft-only requests never activate.
+4. Confirm accepted status and the effective date. The approval flag records
+   the caller's assertion of athlete consent. It cannot prove what was shown.
+   Storage and activation are separate transactions. An interruption may
+   leave a draft. Reopen before retrying with the original request ID and
+   unchanged arguments. A changed revision or basis needs a new review.
 
 ## Consequences
 
 - One activation per owner and Monday. Writes cover this week or next week.
+  Today shows an accepted start later this week when no plan covers today.
   An earlier date, a saved Today prescription, an accepted day or a completed
   workout cannot be backfilled. A future week does not displace this week.
   After activation use daily adjustments. Weekly replacement is out of scope.
@@ -46,7 +52,7 @@ function. The table enforces owner-only reads and the coaching write pause.
   [daily acceptance](ADR-0064-daily-programming-adherence.md) independent.
 - Deploy `20261222133000_chat_training_weeks.sql` with separate authorization
   before using the new app. Verify the ledger, RLS, grants and pause trigger.
-  Refresh the installed connector and verify the three tools in a fresh chat.
+  Refresh the installed connector and verify the weekly tools in a fresh chat.
   Reopen an empty week read-only. Exercise mutations only in an authorized
   test account or on a specific athlete request.
 - Rolling the app back leaves all revisions intact. Older clients cannot

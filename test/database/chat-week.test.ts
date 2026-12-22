@@ -57,7 +57,10 @@ it('saves, revises, reviews and activates only the exact owned week across fresh
     const start = weekDate(mondayFor(today), 7)
     const scope = { startsOn: start, timezone: 'UTC' }
     const names = (await client.listTools()).tools.map(t => t.name)
-    expect(names).toEqual(expect.arrayContaining([review, save, activate]))
+    const savePlan = 'save_training_week'
+    expect(names).toEqual(expect.arrayContaining([review, save, activate, savePlan]))
+    expect((await closed.listTools()).tools.map(t => t.name)).not.toContain(savePlan)
+    expect(client.getInstructions()).toContain('save or approve the exact plan shown')
     expect((await closed.listTools()).tools.map(t => t.name)).not.toContain(activate)
     await expect(closed.callTool({ name: activate, arguments: scope })).rejects.toThrow(/Unknown tool/)
     const initial = await call(review, scope)
@@ -73,6 +76,8 @@ it('saves, revises, reviews and activates only the exact owned week across fresh
     const acceptance = { ...scope, revision: a.revision, athleteApproved: true }
     await call(activate, { ...acceptance, athleteApproved: false }, true)
     const edit = { ...first, requestId: randomUUID(), basis: a.basis, week: { ...first.week, title: 'Updated week' } }
+    await call(savePlan, { ...edit, athleteApproved: true }, true)
+    expect(await call(review, scope)).toEqual(a)
     await call(save, edit)
     await call(activate, acceptance, true)
     await call(save, { ...edit, requestId: randomUUID() }, true)
@@ -82,6 +87,18 @@ it('saves, revises, reviews and activates only the exact owned week across fresh
     expect(await call(review, scope)).toMatchObject({ status: 'empty' })
     await call(activate, accept, true)
     expect((await sourceClient(db,foreign).from('chat_training_weeks').select('revision')).data).toEqual([])
+    const reviewed = { ...first, requestId: randomUUID(), basis: (await call(review, scope)).basis }
+    await call(savePlan, reviewed, true)
+    await call(savePlan, { ...reviewed, athleteApproved: false }, true)
+    expect(await call(review, scope)).toMatchObject({ status: 'empty' })
+    const approved = { ...reviewed, athleteApproved: true }
+    const activated = await call(savePlan, approved)
+    expect(activated).toMatchObject({ status: 'accepted', week: reviewed.week, requestId: reviewed.requestId,
+      effectiveFrom: start, activatedAt: expect.any(String), basis: { version: 1 } })
+    expect(await call(review, scope, false, reopened)).toEqual(activated)
+    expect(await call(savePlan, approved, false, reopened)).toEqual(activated)
+    await call(savePlan, { ...approved, week: edit.week }, true)
+    expect(await call(review, scope)).toEqual(activated)
     subject = owner
     const context = async () => (await call('get_coaching_context',{days:1,tzOffset:0})).context
     expect(await context()).toMatchObject({acceptedProgramming:{plan:{id:lifecycleIds.base}}})
@@ -118,6 +135,9 @@ it('saves, revises, reviews and activates only the exact owned week across fresh
       VALUES($1,'training_constraints','constraint',1,$2,$3,now()-interval '2 days',now()-interval '1 day')`,
     [owner, { constraints: 'Review needed.', constraintKinds: [] }, randomUUID()])
     expect(await call(review,current)).toMatchObject({ blocked: 'review_requirements' })
+    await call(savePlan, { ...first, athleteApproved: true, ...current, requestId: randomUUID(),
+      basis: (await call(review, current)).basis, week: plan(current.startsOn, today) }, true)
+    expect(await call(review, current)).toMatchObject({ status: 'empty' })
     await db.exec('ROLLBACK TO existing_today')
     await db.query(`INSERT INTO coach_daily_checkins(user_id,local_date,stress,fatigue,sleep,soreness,motivation,session_draft)
       VALUES($1,$2,'usual','usual','usual','usual','usual',$3)`, [owner, today, { date: today, revision: randomUUID(),

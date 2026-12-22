@@ -289,6 +289,7 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
   // Overlay a verified calendar week only after checking the original program
   // and both snapshots. Its revision binds daily drafts, never safety history.
   let programming = baseProgramming
+  let upcomingWeek: { title: string; effectiveFrom: string } | undefined
   let chatSafetyBase: { programId: string; planId: string } | null | undefined
   const row = sources.chatWeek.rows[0]
   if (!['available', 'missing'].includes(sources.chatWeek.status)) {
@@ -306,6 +307,9 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
       chatSafetyBase = baseProgramming
         ? { programId: String(baseProgramming.program.id), planId: String(baseProgramming.plan.id) } : null
       programming = chat
+    } else {
+      // A later start must not rebind today's prescription or imply a rest day.
+      upcomingWeek = { title: chat.program.title, effectiveFrom: chat.scheduleWindow.effectiveFrom }
     }
   }
   if (dailyCheckIn.status === 'unavailable') gaps.push('daily_check_in_unavailable')
@@ -357,6 +361,7 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
     consistency: { stable: true, semantics: 'application_double_read_not_transaction_snapshot' as const,
       revision: Number.isSafeInteger(revision) && Number(revision) >= 0 ? revision : null },
     requirements, dailyCheckIn, profile: sources.profile.status === 'available' ? sources.profile.rows[0] : null,
+    ...(upcomingWeek ? { upcomingWeek } : {}),
     acceptedProgramming: programming ? { program: { ...programming.program, direction: projectCoachingDirection(programming.program.direction) }, plan, todaySessions,
       ...(chatSafetyBase !== undefined ? { chatSafetyBase } : {}),
       savedRationale: programming.savedRationale ? projectCoachingProposal(programming.savedRationale) : null, rationaleSourceStatus: programming.rationaleSourceStatus,
@@ -397,6 +402,7 @@ export async function readTodayContext(client: SupabaseClient, params: URLSearch
       && Date.parse(row.created_at) <= cutoff && (!row.updated_at || Date.parse(row.updated_at) <= cutoff)
   }).map(row => row.id) ?? []
   return { localDate, readCompletedAt, timezoneOffset, dailyCheckIn, performedWork,
+    ...(context.upcomingWeek ? { upcomingWeek: context.upcomingWeek } : {}),
     acceptedProgramming, gaps, requirements, recovery, completedWorkoutIds, acceptedSessions }
 }
 

@@ -531,6 +531,10 @@ ${mcpHostBridgeScript}
 
       function renderAcceptedPlan(today, canWrite) {
         const state = today.schedule?.status;
+        const upcoming = state === 'none' && today.upcomingWeek?.effectiveFrom > today.date
+          ? today.upcomingWeek : null;
+        const start = document.createElement('time');
+        const showStart = upcoming && setTime(start, upcoming.effectiveFrom, true);
         const sessions = ['planned', 'completed', 'skipped', 'unverified'].includes(state) ? today.sessions : [];
         const planned = sessions.filter(session => session.status === 'planned');
         const titles = {
@@ -539,22 +543,22 @@ ${mcpHostBridgeScript}
           skipped: 'Session skipped',
           unverified: 'Completion not verified',
           rest: 'Scheduled rest',
-          none: 'No current plan',
+          none: showStart ? 'Starts ' + start.textContent : 'No current plan',
         };
         const title = Object.hasOwn(titles, state) && titles[state];
-        const hasPlan = title && state !== 'none';
+        const hasPlan = title && (state !== 'none' || showStart);
         const label = byId('schedule-label');
         label.textContent = hasPlan ? 'Accepted plan' : 'Training';
         label.toggleAttribute('data-warning', !title || state === 'unverified');
         byId('schedule-title').textContent = title || 'Schedule unavailable';
-        setNote('schedule-program', hasPlan ? today.schedule.programTitle : null);
+        setNote('schedule-program', showStart ? upcoming.title : hasPlan ? today.schedule.programTitle : null);
         const prompts = {
           planned: canWrite ? 'Log what you did against this session in chat.' : 'Open session details to review your plan.',
           completed: 'Ask in chat for your monthly training review.',
           skipped: 'Ask in chat about your next session.',
           unverified: 'Check your workout history before logging again.',
           rest: 'Ask in chat about your next session.',
-          none: 'Ask in chat to review a week before accepting it.',
+          none: showStart ? 'Ask in chat to review your saved week.' : 'Ask in chat to review a week before accepting it.',
         };
         byId('schedule-next').textContent = !title ? 'Refresh Today to check your schedule.'
           : !byId('saved-review').hidden || today.sessionDraftStatus === 'held' ? 'Review your training limits in chat before training.'
