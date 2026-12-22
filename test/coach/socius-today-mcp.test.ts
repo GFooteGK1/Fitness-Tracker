@@ -20,7 +20,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v27.html'
+const resourceUri = 'ui://socius/today-v28.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -33,6 +33,7 @@ const legacyResourceUris = [
   'ui://socius/today-v24.html',
   'ui://socius/today-v25.html',
   'ui://socius/today-v26.html',
+  'ui://socius/today-v27.html',
 ]
 const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 const activityUri = 'ui://socius/activity-v3.html'
@@ -296,6 +297,37 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       expect(result._meta?.activityEnabled).toBe(true)
       expect(result._meta?.nutritionEnabled).toBe(true)
       expect(result._meta?.nutritionWritesEnabled).toBeUndefined()
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it('announces an accepted midweek start without backfilling a completed day', async () => {
+    vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+    vi.setSystemTime('2026-12-22T17:00:00Z')
+    const { client, rows, writes } = await connect(owner, data => {
+      data.training_programs = []
+      data.training_plan_versions = []
+      data.prescribed_sessions = []
+      data.workouts[0].workout_date = '2026-12-22'
+      data.chat_training_weeks = [{
+        revision: other, starts_on: '2026-12-21', version: 1, activated_at: null,
+        basis: { basePlanId: null, effectiveFrom: '2026-12-23' },
+        week: { title: 'Winter week', playbook: 'test', rationale: 'Easy week',
+          days: Array.from({ length: 7 }, (_, i) => ({ date: '2026-12-' + (21 + i),
+            kind: i < 2 ? 'prior' : 'rest', title: 'Off', minutes: 0, work: [], guidance: 'Take it easy.' })) },
+      }]
+    })
+    const open = async () => (await client.callTool(today({ tzOffset: 360 })))._meta?.today
+    try {
+      expect(await open()).not.toHaveProperty('upcomingWeek')
+      rows.chat_training_weeks[0].activated_at = '2026-12-22T16:00:00Z'
+      expect(await open()).toMatchObject({ schedule: { status: 'none' }, sessions: [],
+        upcomingWeek: { title: 'Winter week', effectiveFrom: '2026-12-23' },
+        lastWorkout: { date: '2026-12-22' } })
+      vi.setSystemTime('2026-12-23T17:00:00Z')
+      const effective = await open()
+      expect(effective).not.toHaveProperty('upcomingWeek')
+      expect(effective).toMatchObject({ schedule: { status: 'rest', programTitle: 'Winter week' } })
       expect(writes).not.toHaveBeenCalled()
     } finally { await client.close() }
   })

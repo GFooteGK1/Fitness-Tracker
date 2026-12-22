@@ -1,4 +1,8 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { chatWeekHandler, chatWeekTools } from '@/app/lib/coach/chat-week-tools'
+import { COACHING_REFERENCE_VERSION } from '@/app/lib/coach/external-coaching-reference'
+import { formatUTCAsLocalDateInZone } from '@/app/lib/timezone-utils'
 import { mondayFor, validWeek, weekDate, type ChatWeek } from '@/app/lib/coach/chat-training-week'
 
 const start = '2026-12-28'
@@ -12,6 +16,28 @@ it('uses local calendar dates through a year boundary and both DST changes', () 
   expect(mondayFor('2027-03-14')).toBe('2027-03-08')
   expect(mondayFor('2027-11-07')).toBe('2027-11-01')
   expect(validWeek(week,start,start)).toBe(true)
+})
+
+it('never activates a competing edit or claims success after a lost activation receipt', async () => {
+  const requestId = '00000000-0000-4000-8000-000000000001'
+  const revision = '00000000-0000-4000-8000-000000000002'
+  const basis = { version: 0, contextRevision: 1, basePlanId: null, effectiveFrom: start }
+  const input = { startsOn: start, timezone: 'UTC', week, requestId, basis, athleteApproved: true }
+  const draft = { status: 'draft', requestId, revision, timezone: 'UTC', effectiveFrom: start,
+    localDate: formatUTCAsLocalDateInZone(new Date().toISOString(), 'UTC'),
+    basis: { ...basis, version: 1 }, week: { ...week, playbook: COACHING_REFERENCE_VERSION } }
+  const saved = { data: { current: true, version: 1 } }
+  const rpc = vi.fn().mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce({ data: { ...draft, week: { ...draft.week, title: 'Another edit' } } })
+  const handler = chatWeekHandler(chatWeekTools.find(t => t.name === 'save_training_week')!,
+    async () => ({ owner: 'synthetic' }), () => ({ rpc }) as unknown as SupabaseClient)
+  await expect(handler.call(input)).rejects.toMatchObject({ status: 503 })
+  expect(rpc.mock.calls.map(([, args]) => args.p_action)).toEqual(['save', 'read'])
+  rpc.mockReset().mockResolvedValueOnce(saved).mockResolvedValueOnce({ data: draft })
+    .mockResolvedValueOnce({ error: { code: 'timeout' } })
+  await expect(handler.call(input)).rejects.toMatchObject({ status: 503 })
+  expect(rpc.mock.calls.map(([, args]) => args.p_action)).toEqual(['save', 'read', 'activate'])
+  expect(rpc.mock.calls[2][1].p_revision).toBe(revision)
 })
 
 it('rejects ambiguous dates, unreviewed fields and hidden work', () => {
