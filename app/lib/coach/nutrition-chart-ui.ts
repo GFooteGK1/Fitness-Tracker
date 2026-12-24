@@ -1,5 +1,5 @@
 export const chartStyles = String.raw`
-    #nutrition-trends { --burn: light-dark(#a34c0c, #ffb36d); --band: light-dark(#435caa, #aabfff); }
+    #nutrition-trends { --burn: light-dark(#a34c0c, #ffb36d); --axis-width: 3.3rem; }
     #nutrition-trends .socius-card-body { gap: .35rem; }
     #nutrition-trends > summary { padding-bottom: .55rem; }
     #nutrition-trends [aria-label="Trends period"] { margin: 0; gap: .4rem; }
@@ -8,15 +8,16 @@ export const chartStyles = String.raw`
     #nutrition-trends-results { min-width: 0; font-variant-numeric: tabular-nums; }
     .trend-heading, .trend-axis, .trend-controls { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
     .trend-heading { flex-wrap: wrap; margin-block: .85rem .35rem; }
-    .trend-limit { color: var(--band); font-weight: 650; }
-    .trend-limit span { display: inline-block; }
-    .trend-scale { position: relative; margin: 1rem .2rem .45rem 3rem; }
+    #trend-net { font-weight: 650; padding-block: .35rem; }
+    #trend-limit { margin-block: .3rem; line-height: 1.35; }
+    .trend-tick span { font-size: .83rem; }
+    .trend-scale { position: relative; margin: 1rem .2rem .45rem var(--axis-width); }
     .trend-scale.daily { margin-top: 2.6rem; }
     #trend-label { position: absolute; bottom: 100%; margin-bottom: .25rem; padding: .22rem .45rem;
       background: var(--foreground); color: var(--background); border-radius: .4rem; font-size: .82rem;
       font-weight: 650; width: min(100%, 10rem); text-align: center; pointer-events: none;
       left: clamp(0px, calc(var(--center) - 5rem), 100% - 10rem); }
-    .trend-plot { position: relative; display: flex; height: 11rem; border-bottom: 1px solid var(--muted); }
+    .trend-plot { position: relative; display: flex; height: 11rem; }
     .trend-plot:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
     .trend-plot.daily { overflow-x: auto; overscroll-behavior-x: contain; height: auto; padding-bottom: 2rem; }
     .trend-plot.daily .trend-column { flex: 0 0 3.25rem; height: 11rem; }
@@ -25,6 +26,7 @@ export const chartStyles = String.raw`
     .trend-column.selected time { color: var(--foreground); font-weight: 700; }
     .trend-grid { position: absolute; inset: 0 0 auto; height: 11rem; pointer-events: none; }
     .trend-readout { display: grid; gap: .25rem; margin-block: .4rem; }
+    #trend-intervals .cycle-start { border-top: 1px solid var(--line); margin-top: .6rem; padding-top: .5rem; font-weight: 600; }
     .trend-readout .warning { color: var(--warning); }
     .trend-readout details { border-top: 1px solid var(--line); }
     .trend-readout p + p { margin-top: .35rem; }
@@ -32,14 +34,13 @@ export const chartStyles = String.raw`
     #trend-modes button { padding-inline: .35rem; }
     .trend-tick { position: absolute; width: 100%; border-top: 1px solid var(--line); }
     .trend-tick span { position: absolute; right: calc(100% + .35rem); transform: translateY(-50%); color: var(--muted); white-space: nowrap; }
-    .trend-band { position: absolute; width: 100%; background: color-mix(in srgb, var(--band) 25%, transparent);
-      border-block: 1px dashed var(--band); z-index: 1; pointer-events: none; }
     .trend-column { flex: 1; position: relative; display: flex; justify-content: center; align-items: end; gap: 5%; }
+    .trend-column.burn-only .intake { display: none; }
     .trend-column.selected { background: color-mix(in srgb, var(--foreground) 7%, transparent); }
     .trend-column.selected::after { content: ''; position: absolute; inset: auto 0 -3px; height: 3px; background: var(--foreground); }
     .trend-mark { background: var(--accent); color: var(--accent); display: inline-block; border-radius: 4px 4px 0 0; }
     .trend-mark.burn { background: var(--burn); color: var(--burn); border-radius: 0; }
-    .trend-column .trend-mark { width: 36%; max-width: 1.55rem; min-height: 2px; }
+    .trend-column .trend-mark { width: 36%; max-width: 1.55rem; }
     .trend-mark.partial { border: 1px solid currentColor;
       background: repeating-linear-gradient(135deg, currentColor 0 2px, transparent 2px 5px); }
     .trend-axis { color: var(--muted); margin-top: .4rem; }
@@ -53,7 +54,7 @@ export const chartStyles = String.raw`
     .trend-values strong { color: var(--accent); }
     .trend-values > div + div strong { color: var(--burn); }
     .trend-values { line-height: 1.35; }
-    .trend-values .muted { display: block; min-height: 2.7em; }
+    .trend-values .muted { display: block; }
     .trend-coverage { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
     .trend-coverage .trend-mark { width: 1rem; height: 1rem; border-radius: 2px; color: var(--muted); }
     .trend-body { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
@@ -86,14 +87,14 @@ export const chartMarkup = String.raw`
               <div><span class="trend-mark"></span>Logged intake<strong id="trend-intake"></strong><span class="muted" id="trend-logs"></span></div>
               <div><span class="trend-mark burn"></span>Est. burn<strong id="trend-burn"></strong><span class="muted" id="trend-cycles"></span></div>
             </div>
+            <p id="trend-net" role="status"></p>
             <div class="trend-scale">
               <div id="trend-label" aria-hidden="true" hidden></div>
               <div id="trend-grid" class="trend-grid" aria-hidden="true"></div>
               <div id="trend-plot" class="trend-plot" role="slider" tabindex="0" aria-valuemin="1"></div>
               <div class="trend-axis" id="trend-axis" aria-hidden="true"></div>
             </div>
-            <p class="trend-limit" id="trend-limit"></p>
-            <div class="trend-coverage muted"><span class="trend-mark partial"></span>Partial period or data</div>
+            <div class="trend-coverage muted"><span class="trend-mark partial"></span>Partial coverage</div>
             <div class="trend-readout">
               <div id="trend-review"></div>
               <div id="trend-freshness" class="muted"></div>
@@ -110,15 +111,15 @@ export const chartMarkup = String.raw`
             <details class="trend-method" id="trend-details">
               <summary>Data and coverage</summary>
               <p id="nutrition-trends-range" class="muted"></p>
-              <p>Weeks run Monday–Sunday. The band uses your current daily target × 7. Historical targets could not be verified. Saved meals may cover only part of your intake.</p>
-              <p>Intake uses local calendar dates. WHOOP burn counts whole scored, closed cycles by local start date. Only explicitly timed, reviewed meals can be matched to a cycle. Gaps are unknown. Estimates can also be pending review.</p>
+              <p>Daily groups WHOOP cycles by local start date. Monday–Sunday totals count each whole cycle once, even across midnight. Open, unscored and overlapping periods are excluded.</p>
+              <p>The difference is logged intake minus estimated burn for the same cycles. Positive means logged above burn, negative means below. Meals may be missing or estimated, so this cannot confirm a deficit or surplus. Nutrition keeps its calendar dates.</p>
               <ul id="nutrition-trends-facts"></ul>
             </details>
           </div>
 `
 
 export const chartScript = String.raw`
-      function renderNutritionCharts(data, facts, dailyTarget) {
+      function renderNutritionCharts(data, facts) {
         const { weeks, measurements } = data;
         const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
         const day = label => new Date(label + 'T00:00:00Z');
@@ -140,7 +141,7 @@ export const chartScript = String.raw`
           timeZone: facts.window.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
         });
         const range = row => row.start === row.end ? date(row.start) : date(row.start) + ' – ' + date(row.end);
-        const plot = byId('trend-plot'), grid = byId('trend-grid'), limit = byId('trend-limit');
+        const plot = byId('trend-plot'), grid = byId('trend-grid');
         const dailyButton = byId('trend-daily'), weeklyButton = byId('trend-weekly');
         const previous = byId('trend-prev'), next = byId('trend-next');
         const latest = data.latestUpdate || facts.coverage.whoop.latestProviderUpdateAt;
@@ -156,19 +157,27 @@ export const chartScript = String.raw`
         function renderDetails(row) {
           const review = byId('trend-review');
           review.replaceChildren();
-          if (Number.isFinite(row.reviewed)) {
-            node(review, 'p', 'muted', kcal(row.reviewed) + ' kcal reviewed'
-              + (row.pendingCount ? ' · ' + kcal(row.pending) + ' pending review' : ''));
-            if (row.estimatedCount) node(review, 'p', 'muted', 'Includes ' + kcal(row.estimated) + ' kcal estimated');
-          }
           const intervals = byId('trend-intervals');
           intervals.replaceChildren();
-          byId('trend-cycle-info').hidden = !daily || !row.intervals.length;
-          if (!daily) return;
+          byId('trend-cycle-info').hidden = !row.intervals.length && row.calendarIntake === null;
+          if (Number.isFinite(row.calendarIntake)) {
+            node(intervals, 'p', '', 'Separate calendar log · ' + kcal(row.calendarIntake) + ' kcal');
+            if (row.pendingCount) node(intervals, 'p', 'muted', kcal(row.pending) + ' kcal pending review');
+            if (row.estimatedCount) node(intervals, 'p', 'muted', 'Includes ' + kcal(row.estimated) + ' kcal estimated');
+          }
+          if (row.comparison) {
+            node(review, 'p', 'muted', 'Provisional · Logged meals may be incomplete.');
+          } else if (row.cycles) {
+            const uncertain = row.intervals.some(c => c.timedIntake?.uncertainRows);
+            node(review, 'p', 'muted', !facts.coverage.meals.retrievalComplete ? 'Meal history incomplete.'
+              : data.coverage !== 'available' ? 'WHOOP coverage incomplete.'
+              : uncertain ? 'Include an eating time when logging meals, and review pending entries.'
+              : 'No verified meal times in these cycles.');
+          }
           for (const c of row.intervals) {
             const reason = { overlap: 'Overlap excluded', open_at_update: 'Open at update',
               missing_energy: 'Energy unavailable', outside_period: 'Outside period' }[c.status];
-            node(intervals, 'p', '', time(c.startAt) + (c.endAt ? ' – ' + time(c.endAt) : ' · No end recorded'));
+            node(intervals, 'p', 'cycle-start', time(c.startAt) + (c.endAt ? ' – ' + time(c.endAt) : ' · No end recorded'));
             node(intervals, 'p', 'muted', 'Updated ' + time(c.updatedAt));
             if (reason) {
               node(intervals, 'p', 'warning', reason);
@@ -182,7 +191,15 @@ export const chartScript = String.raw`
         }
 
         function draw() {
-          const rows = daily ? data.daily : weeks;
+          // Unmatched periods can show burn alone. Never substitute calendar intake.
+          const rows = (daily ? data.daily : weeks).map(row => {
+            const pair = row.comparison;
+            const partial = row.burnPartial || (pair ? pair.matched !== row.cycles : !row.cycles);
+            return { ...row, calendarIntake: row.intake, intake: pair?.intake ?? null,
+              burn: pair?.burn ?? row.burn, intakePartial: partial, burnPartial: partial,
+              intervals: row.intervals || (data.daily || []).filter(d => d.start >= row.start && d.start <= row.end)
+                .flatMap(d => d.intervals) };
+          });
           const unit = daily ? 'day' : 'week';
           const title = daily ? 'Daily calories' : 'Weekly calories';
           byId('trend-title').textContent = title;
@@ -190,10 +207,12 @@ export const chartScript = String.raw`
           weeklyButton.setAttribute('aria-pressed', String(!daily));
           previous.setAttribute('aria-label', 'Previous ' + unit);
           next.setAttribute('aria-label', 'Next ' + unit);
-          const target = !daily && Number.isFinite(dailyTarget) && dailyTarget > 0 ? dailyTarget * 7 : null;
-          const ceiling = Math.max(1000, (target || 0) * 1.05, ...rows.flatMap(w => [w.intake || 0, w.burn || 0]));
-          const step = daily ? 1000 : 2000;
-          const max = Math.ceil(ceiling * 1.08 / step) * step;
+          // Four evenly spaced ticks above a true zero, shared by both series.
+          const peak = Math.max(0, ...rows.flatMap(w => [w.intake ?? 0, w.burn ?? 0]));
+          const magnitude = Math.pow(10, Math.floor(Math.log10(Math.max(1, peak / 4))));
+          const step = Math.ceil([1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+            .find(n => n * magnitude * 4 >= peak) * magnitude);
+          const max = step * 4;
           const height = n => 100 * n / max + '%';
           plot.onscroll = null;
           plot.classList.toggle('daily', daily);
@@ -202,22 +221,13 @@ export const chartScript = String.raw`
           callout.parentElement.classList.toggle('daily', daily);
           plot.replaceChildren();
           grid.replaceChildren();
-          for (const tick of [0, max / 2, max]) {
+          for (const tick of peak ? [0, step, 2 * step, 3 * step, max] : [0]) {
             const line = node(grid, 'div', 'trend-tick');
             line.style.bottom = height(tick);
-            node(line, 'span', '', tick ? tick / 1000 + 'k' : '0');
-          }
-          if (target) {
-            const band = node(grid, 'div', 'trend-band');
-            band.style.bottom = height(target * .95);
-            band.style.height = height(target * .1);
-            limit.textContent = 'Current goal ±5% · ';
-            node(limit, 'span', '', number.format(target * .95) + '–' + number.format(target * 1.05) + ' kcal');
-          } else {
-            limit.textContent = daily ? 'Local day intake · WHOOP by cycle start' : 'No current target to display';
+            node(line, 'span', '', tick >= 1000 ? tick / 1000 + 'k' : String(tick));
           }
           const columns = rows.map((row, i) => {
-            const col = node(plot, 'div', 'trend-column');
+            const col = node(plot, 'div', 'trend-column' + (row.intake === null && row.burn !== null ? ' burn-only' : ''));
             col.setAttribute('aria-hidden', 'true');
             col.onpointermove = event => {
               if (event.pointerType === 'mouse' && !event.buttons && index !== i) select(i, false);
@@ -265,23 +275,26 @@ export const chartScript = String.raw`
               callout.textContent = 'In ' + kcal(row.intake) + ' · Out ' + kcal(row.burn);
               positionLabel();
             }
-            const logs = daily ? row.mealCount + (row.mealCount === 1 ? ' meal' : ' meals')
-              : row.loggedDays + (row.loggedDays === 1 ? ' day' : ' days');
-            byId('trend-logs').textContent = row.intake === null
-              ? (facts.coverage.meals.retrievalComplete ? 'No usable logs' : 'Unavailable')
-              : logs + (row.intakePartial ? ' · Partial' : ' logged');
-            const missing = daily && row.intervals.length ? {
+            const matched = row.comparison?.matched ?? 0;
+            const net = row.comparison?.net;
+            const balance = Number.isFinite(net) ? 'Logged net ' + (net > 0 ? '+' : '') + kcal(net)
+              + ' kcal · ' + (net > 0 ? 'above' : net < 0 ? 'below' : 'at') + ' est. burn'
+              : 'Difference unavailable';
+            byId('trend-net').textContent = balance;
+            byId('trend-logs').textContent = row.cycles ? matched + ' of ' + row.cycles + ' matched' : 'No matches';
+            const missing = row.intervals.length === 1 ? {
               open_at_update: 'Open cycle', overlap: 'Overlap excluded', missing_energy: 'Unscored cycle',
               outside_period: 'Outside period'
             }[row.intervals[0].status] : null;
             byId('trend-cycles').textContent = row.burn === null
-              ? (data.coverage === 'unavailable' ? 'WHOOP unavailable' : missing || 'No usable WHOOP burn')
-              : row.cycles + (row.cycles === 1 ? ' WHOOP cycle' : ' WHOOP cycles') + (row.burnPartial ? ' · Partial' : '');
+              ? (data.coverage === 'unavailable' ? 'WHOOP unavailable' : missing || 'No closed cycles')
+              : (matched ? matched + (matched === 1 ? ' cycle' : ' cycles') : 'Burn only') + (row.burnPartial ? ' · Partial' : '');
             plot.setAttribute('aria-valuenow', String(i + 1));
             plot.setAttribute('aria-valuetext', dateLabel + ', logged intake ' + (row.intake === null ? 'unavailable' : kcal(row.intake) + ' kcal')
               + (row.intakePartial ? ' partial' : '') + ', estimated WHOOP burn '
               + (row.burn === null ? 'unavailable' : kcal(row.burn) + ' kcal')
-              + (row.burnPartial ? ' partial' : '') + (data.stale ? ', stale WHOOP update' : ''));
+              + (row.burnPartial ? ' partial' : '') + ', ' + balance + ', ' + matched + ' of ' + row.cycles
+              + ' cycles matched' + (data.stale ? ', stale WHOOP update' : ''));
             renderDetails(row);
           }
           previous.onclick = () => select(index - 1, true);

@@ -1,5 +1,7 @@
 # Architecture decisions
 
+- [ADR-0066 — Matched WHOOP periods in Nutrition Trends](ADR-0066-matched-trends.md) — provisional logged differences and cycle coverage in the plugin.
+
 - [ADR-0065 — Athlete-approved training weeks in chat](ADR-0065-chat-training-weeks.md) — proposed draft, review and activation for Today.
 
 - [ADR-0064 — Daily programming and adherence](ADR-0064-daily-programming-adherence.md) — proposed Today history, acceptance and explicit workout links.
