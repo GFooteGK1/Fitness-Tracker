@@ -1316,9 +1316,7 @@ ${mcpHostBridgeScript}
           if (result?.isError || !result?._meta?.nutrition) throw new Error('Nutrition result missing');
           renderNutrition(result._meta.nutrition);
           const current = result._meta.nutrition;
-          const target = current.targetStatus === 'available' ? current.targets.calories : null;
-          const changed = target !== chartTarget || current.date !== chartDate;
-          chartTarget = target;
+          const changed = current.date !== chartDate;
           chartDate = current.date;
           if ((userRequested || changed) && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
           refreshButton.hidden = false;
@@ -1338,13 +1336,13 @@ ${mcpHostBridgeScript}
 
       let trendsRequest = 0;
       let trendsDays = 30;
-      let chartTarget = null;
       let chartDate = null;
       async function loadNutritionTrends() {
         const request = ++trendsRequest;
         const status = byId('nutrition-trends-status');
         const results = byId('nutrition-trends-results');
         const choice = trendsDays;
+        byId('trend-history').textContent = 'History · ' + choice + ' days';
         byId('nutrition-trends-30').setAttribute('aria-pressed', String(choice === 30));
         byId('nutrition-trends-90').setAttribute('aria-pressed', String(choice === 90));
         results.hidden = true;
@@ -1392,13 +1390,13 @@ ${mcpHostBridgeScript}
           const hasCharts = charts?.weeks?.length && Array.isArray(charts.measurements);
           byId('trend-graphics').hidden = !hasCharts;
           results.hidden = false;
-          if (hasCharts) renderNutritionCharts(charts, facts, chartTarget);
+          if (hasCharts) renderNutritionCharts(charts, facts);
           else byId('trend-details').open = true;
           status.textContent = '';
         } catch {
           if (!host.closed && request === trendsRequest) {
             results.hidden = true;
-            status.textContent = 'Trends are unavailable. Choose a period to retry.';
+            status.textContent = 'Trends are unavailable. Choose a range under History to retry.';
           }
         }
       }

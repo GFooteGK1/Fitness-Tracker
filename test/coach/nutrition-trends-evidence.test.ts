@@ -266,6 +266,44 @@ it.each([
   } finally { await host.close() }
 })
 
+it('compares the same closed intervals across the DST fold and a week boundary, then refreshes revisions', async () => {
+  const host = await connect()
+  try {
+    const first = host.rows.whoop_cycles[0]
+    const monday = '2026-11-02T12:00:00Z'
+    Object.assign(first, { kilojoules: 4184 })
+    host.rows.whoop_cycles.push({ ...first, cycle_id: '-55', provider_interval_start: exactEnd,
+      provider_interval_end: monday, provider_timezone_offset: '-06:00', provider_updated_at: monday })
+    host.rows.meals = [meal('first-0130', '2026-11-01T06:30:00Z', 350), meal('second-0130', '2026-11-01T07:30:00Z', 450),
+      meal('boundary', exactEnd, 900), meal('monday', '2026-11-02T11:59:59.999999Z', 400), meal('outside', monday, 100)]
+    const read = (zone = timezone) => host.client.callTool({ name: 'get_nutrition_trends', arguments: { days: 30, timezone: zone } })
+    const result = await read()
+    expect(result._meta?.nutritionCharts).toMatchObject({
+      daily: expect.arrayContaining([
+        expect.objectContaining({ start: '2026-10-31', intake: null, comparison: { matched: 1, intake: 800, burn: 1000, net: -200 } }),
+        expect.objectContaining({ start: '2026-11-01', intake: 1700, comparison: { matched: 1, intake: 1300, burn: 1000, net: 300 } }),
+      ]),
+      weeks: expect.arrayContaining([expect.objectContaining({ end: '2026-11-01',
+        comparison: { matched: 2, intake: 2100, burn: 2000, net: 100 } })]),
+    })
+    expect(result.structuredContent).toMatchObject({ days: expect.arrayContaining([
+      expect.objectContaining({ date: '2026-11-02', calories: 500 }),
+    ]) })
+    // In Auckland the second cycle starts Monday. The same meals move with the whole interval.
+    expect((await read('Pacific/Auckland'))._meta?.nutritionCharts).toMatchObject({
+      weeks: expect.arrayContaining([expect.objectContaining({ start: '2026-11-02',
+        comparison: { matched: 1, intake: 1300, burn: 1000, net: 300 } })]),
+    })
+    Object.assign(host.rows.meals[0], { needs_review: true })
+    Object.assign(host.rows.meals[2], { total_calories: 600, capture_revision: 3 })
+    Object.assign(host.rows.whoop_cycles[1], { kilojoules: 8368, provider_updated_at: '2026-11-03T05:00:00Z' })
+    expect((await read())._meta?.nutritionCharts).toMatchObject({
+      weeks: expect.arrayContaining([expect.objectContaining({ cycles: 2, end: '2026-11-01',
+        comparison: { matched: 1, intake: 1000, burn: 2000, net: -1000 } })]),
+    })
+  } finally { await host.close() }
+})
+
 it('keeps calendar intake apart from cross-midnight matched intake and labels stale coverage', async () => {
   const host = await connect()
   try {
@@ -274,8 +312,8 @@ it('keeps calendar intake apart from cross-midnight matched intake and labels st
       stale: true, latestUpdate: '2026-11-01T13:00:00Z',
       daily: expect.arrayContaining([
         expect.objectContaining({ start: '2026-10-31', intake: 350, burn: 8288.297 / 4.184,
-          intervals: [expect.objectContaining({ timedIntake: expect.objectContaining({ status: 'partial', kcal: 290 }) })] }),
-        expect.objectContaining({ start: '2026-11-01', intake: 940, burn: null }),
+          comparison: null, intervals: [expect.objectContaining({ timedIntake: expect.objectContaining({ status: 'partial', kcal: 290 }) })] }),
+        expect.objectContaining({ start: '2026-11-01', intake: 940, burn: null, comparison: null }),
       ]),
     })
   } finally { await host.close() }

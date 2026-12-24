@@ -61,6 +61,7 @@ export function createNutritionTrendsTool(authorize: AuthorizeContextRequest, po
         }),
         limitations: [...trends.limitations,
           'Daily calories include pending review. Estimated calories can overlap either subtotal. The period average uses only fully reviewed completed dates. Cycle matches use timed reviewed meals only.',
+          'For Trends compare only cycleMatches with available loggedIntake. Group by local cycle start and subtract rounded total estimated burn from rounded total logged intake for those same cycles. Give matched coverage and label the provisional logged difference. Do not infer a true deficit or surplus.',
           'Use days[].estimatedBurnKcal for daily burn. It counts whole scored closed WHOOP cycles by local start date, excluding both sides of overlaps. A null is unknown. Do not sum raw cycles or treat cycle dates as midnight-to-midnight burn.'],
         sourceDetails: {
           weighIns: { returned: entries.length, available: trends.entries.length },

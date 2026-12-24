@@ -20,7 +20,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v28.html'
+const resourceUri = 'ui://socius/today-v29.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -34,6 +34,7 @@ const legacyResourceUris = [
   'ui://socius/today-v25.html',
   'ui://socius/today-v26.html',
   'ui://socius/today-v27.html',
+  'ui://socius/today-v28.html',
 ]
 const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 const activityUri = 'ui://socius/activity-v3.html'

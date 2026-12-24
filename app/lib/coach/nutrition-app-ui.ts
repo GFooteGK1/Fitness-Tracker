@@ -101,12 +101,15 @@ export const nutritionCardMarkup = String.raw`
       <details id="nutrition-trends" class="socius-card" open>
         <summary><h2>Trends</h2></summary>
         <div class="socius-card-body">
-          <div class="nutrition-pair-values" role="group" aria-label="Trends period">
-            <button type="button" id="nutrition-trends-30" aria-pressed="true">30 days</button>
-            <button type="button" id="nutrition-trends-90" aria-pressed="false">90 days</button>
-          </div>
           <p id="nutrition-trends-status" role="status"></p>
 ${chartMarkup}
+          <details class="trend-method">
+            <summary id="trend-history">History · 30 days</summary>
+            <div class="nutrition-pair-values" role="group" aria-label="Trends period">
+              <button type="button" id="nutrition-trends-30" aria-pressed="true">30 days</button>
+              <button type="button" id="nutrition-trends-90" aria-pressed="false">90 days</button>
+            </div>
+          </details>
         </div>
       </details>
       <details id="nutrition-review" class="socius-card">

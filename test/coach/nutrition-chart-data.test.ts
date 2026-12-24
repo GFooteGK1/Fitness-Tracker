@@ -16,9 +16,9 @@ const history = { window, days, entries: [], whoopEnergy: { status: 'available' 
 it('counts a closed Sunday cycle once by local start, even when it ends on Monday', () => {
   const result = nutritionChartData({ ...history, days: [...days, { date: date(9), calories: null, status: 'no_records' }] }, date(10))
   expect(result.weeks).toEqual([
-    { start: date(2), end: date(8), intake: 14000, loggedDays: 7, burn: 17500, cycles: 7,
+    { start: date(2), end: date(8), comparison: null, intake: 14000, loggedDays: 7, burn: 17500, cycles: 7,
       intakePartial: false, burnPartial: false, partialWeek: false },
-    { start: date(9), end: date(9), intake: null, loggedDays: 0, burn: null, cycles: 0,
+    { start: date(9), end: date(9), comparison: null, intake: null, loggedDays: 0, burn: null, cycles: 0,
       intakePartial: true, burnPartial: true, partialWeek: true },
   ])
 })
@@ -58,6 +58,18 @@ it('keeps a zero log, marks Sunday in progress, and uses only the latest measure
   }, date(8))
   expect(result.weeks[0]).toMatchObject({ partialWeek: true, intake: 0, intakePartial: true, burn: null })
   expect(result.measurements).toEqual([{ date: date(6), weightKg: 81, bodyFatPercent: null }])
+})
+
+it('keeps a true zero, withholds unmatched revised intervals and aggregates before rounding', () => {
+  const energy = cycles.slice(0, 2).map(c => ({ ...c, estimatedKcal: 2000.4, kilojoules: 2000.4 * 4.184 }))
+  const cycleMatches = energy.map((c, i) => ({ ...c, endAt: c.endAt!, mealIds: ['meal-' + i],
+    loggedIntake: { status: 'available' as const, kcal: i === 0 ? 0 : 4200, mealCount: 1, uncertainRows: 0 } }))
+  const read = () => nutritionChartData({ ...history, whoopEnergy: { ...history.whoopEnergy, cycles: energy }, cycleMatches }, date(10))
+  expect(read().daily[0].comparison).toMatchObject({ matched: 1, intake: 0, net: -2000 })
+  expect(read().weeks[0].comparison).toMatchObject({ matched: 2, intake: 4200, net: 199 })
+  cycleMatches[0].providerUpdatedAt = date(10) + 'T01:00:00Z'
+  cycleMatches[1].startAt = cycles[0].startAt
+  expect(read().weeks[0].comparison).toBeNull()
 })
 
 it('shows missing and open intervals as gaps, keeping a real zero and a separate update time', () => {

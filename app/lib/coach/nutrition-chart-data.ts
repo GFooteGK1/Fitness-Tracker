@@ -14,6 +14,26 @@ type History = {
   window: { timezone: string }
 } & Partial<Pick<Trends, 'mealSources' | 'cycleMatches' | 'readAt'>>
 
+type Interval = {
+  burn: number | null
+  timedIntake: Trends['cycleMatches'][number]['loggedIntake'] | null
+}
+
+// Keep both totals on the same denominator. A partial meal subtotal cannot
+// stand in for the whole interval. Round only after summing the matched set.
+function comparison(intervals: Interval[]) {
+  let intake = 0, burn = 0, matched = 0
+  for (const { burn: energy, timedIntake: log } of intervals) {
+    if (log?.status !== 'available' || !log.mealCount || log.uncertainRows ||
+        log.kcal === null || log.kcal < 0 || energy === null || energy < 0) continue
+    intake += log.kcal
+    burn += energy
+    matched++
+  }
+  if (!matched || !Number.isFinite(intake) || !Number.isFinite(burn)) return null
+  return { matched, intake, burn, net: Math.round(intake) - Math.round(burn) }
+}
+
 function intakeFor(day: NutritionDay, meals?: Source[]) {
   if (!meals) return { intake: day.calories, reviewed: day.calories, pending: 0, estimated: 0, mealCount: 0,
     pendingCount: 0, estimatedCount: 0 }
@@ -59,7 +79,14 @@ export function nutritionChartData({ days, entries, whoopEnergy, window, mealSou
   }))
   const usable = cycles.filter(cycle => cycle.status === 'closed' && cycle.end !== undefined &&
     cycle.estimatedKcal !== null && !overlaps.has(cycle))
-  const matches = new Map(cycleMatches?.map(match => [match.cycleId, match.loggedIntake]))
+  const matches = new Map(cycleMatches?.map(match => [match.cycleId, match]))
+  function matchedLog(cycle: typeof cycles[number]) {
+    const match = matches.get(cycle.cycleId)
+    return whoopEnergy.status === 'available' && usable.includes(cycle) &&
+      match?.startAt === cycle.startAt && match.endAt === cycle.endAt &&
+      match.providerUpdatedAt === cycle.providerUpdatedAt && match.estimatedKcal === cycle.estimatedKcal
+      ? match.loggedIntake : null
+  }
   // The reader orders by cycle start. A late correction to an old record does not refresh the latest cycle.
   const latestUpdate = cycles.at(-1)?.providerUpdatedAt ?? null
   const stale = Boolean(readAt && latestUpdate && days.at(-1)?.date === today &&
@@ -68,6 +95,12 @@ export function nutritionChartData({ days, entries, whoopEnergy, window, mealSou
     const local = cycles.filter(cycle => cycle.date === day.date)
     const closed = local.filter(cycle => usable.includes(cycle))
     const intake = intakeFor(day, mealSources?.filter(row => row.date === day.date))
+    const intervals = local.map(cycle => ({
+      startAt: cycle.startAt, endAt: cycle.endAt, updatedAt: cycle.providerUpdatedAt,
+      status: overlaps.has(cycle) ? 'overlap' : cycle.status,
+      burn: usable.includes(cycle) ? cycle.estimatedKcal : null,
+      timedIntake: matchedLog(cycle),
+    }))
     return {
       start: day.date, end: day.date, ...intake,
       intakePartial: day.status !== 'logged' || day.date === today,
@@ -75,12 +108,7 @@ export function nutritionChartData({ days, entries, whoopEnergy, window, mealSou
       cycles: closed.length,
       burnPartial: whoopEnergy.status !== 'available' || !closed.length || closed.length !== local.length ||
         closed.some((cycle, i) => i > 0 && closed[i - 1].end !== cycle.start),
-      intervals: local.map(cycle => ({
-        startAt: cycle.startAt, endAt: cycle.endAt, updatedAt: cycle.providerUpdatedAt,
-        status: overlaps.has(cycle) ? 'overlap' : cycle.status,
-        burn: usable.includes(cycle) ? cycle.estimatedKcal : null,
-        timedIntake: usable.includes(cycle) ? matches.get(cycle.cycleId) ?? null : null,
-      })),
+      intervals, comparison: comparison(intervals),
     }
   })
 
@@ -95,12 +123,13 @@ export function nutritionChartData({ days, entries, whoopEnergy, window, mealSou
     const start = group[0].date
     const end = group[group.length - 1].date
     const partialWeek = group.length < 7 || end >= today
-    const logged = daily.filter(day => day.start >= start && day.start <= end && day.intake !== null)
+    const week = daily.filter(day => day.start >= start && day.start <= end)
+    const logged = week.filter(day => day.intake !== null)
     const closed = usable.filter(cycle => cycle.date >= start && cycle.date <= end)
     const cycleDays = new Set(closed.map(cycle => cycle.date)).size
     const contiguous = closed.every((cycle, index) => index === 0 || closed[index - 1].end === cycle.start)
     return {
-      start, end, partialWeek,
+      start, end, partialWeek, comparison: comparison(week.flatMap(day => day.intervals)),
       intake: logged.length ? logged.reduce((total, day) => total + day.intake!, 0) : null,
       ...(mealSources ? {
         reviewed: logged.length ? logged.reduce((sum, day) => sum + day.reviewed!, 0) : null,
