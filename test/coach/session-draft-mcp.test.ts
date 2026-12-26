@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { CoachingOAuthConfig } from '../../app/lib/auth/coaching-oauth'
 import { handleCoachingMcp, type CoachingMcpDependencies } from '../../app/lib/coach/coaching-mcp-http'
 import { COACHING_CONTEXT_MAX_CHARACTERS } from '../../app/lib/coach/coaching-context'
+import { readActivePlanSafety } from '../../app/lib/coach/coaching-decision-context-server'
 import { recommendationScope } from '../../app/lib/recommendations/context'
 import { coachingDecisionRows } from '../fixtures/coaching-decision-record'
 import { contextClient, contextRows, type ContextRows } from '../fixtures/coaching-context'
@@ -92,6 +93,31 @@ function seedCanonicalReview(rows: ContextRows, action: 'continue' | 'pause_revi
       planningDecision: { ...review.rationale.planningDecision, action, presentationClass: presentation, evidenceStatus: evidence },
     }, evidence_snapshot: { schemaVersion: 1, missing: [] },
   }]
+}
+
+function carriedWeek() {
+  const rows = seedRows()
+  const { plan, intent } = reviewedRollingWeek('2026-10-12')
+  rows.training_programs[0].user_id = owner
+  Object.assign(rows.training_plan_versions[0], {
+    user_id: owner, intent, plan_mode: 'rolling_weekly', window_start: plan.windowStart, window_end: plan.windowEnd,
+    input_snapshot: { reviewedExecutionStorage: 'reviewed_execution_slots_v1' },
+  })
+  rows.coach_effective_prescribed_sessions = plan.scheduledSessions.map((session, index) => ({
+    id: `canonical-${index}`, user_id: owner, program_id: 'program-one', plan_version_id: 'accepted-one',
+    execution_plan_version_id: index === 0 ? 'earlier-execution' : 'accepted-one',
+    week_number: 1, session_index: index + 1, scheduled_date: session.scheduledDate,
+    prescription: session.prescription, status: 'planned', completed_workout_id: null,
+    completion_contract_version: null, has_reports: index === 0,
+  }))
+  const slot = rows.coach_effective_prescribed_sessions[0]
+  const report = {
+    id: 'private-carried-checkin', user_id: owner, program_id: 'program-one', plan_version_id: slot.execution_plan_version_id,
+    prescribed_session_id: slot.id, checkin_type: 'session', occurred_at: `${slot.scheduled_date}T12:00:00.000Z`,
+    created_at: '2026-10-17T18:00:00.000Z', 'responses->>pain': 'concerning',
+    responses: { outcome: 'stopped_early', sessionRpe: 7, energy: 'okay', pain: 'concerning', note: 'private carried feedback' },
+  }
+  return { rows, report }
 }
 
 function seedConcerningFeedback(rows: ContextRows, recordedAt: string) {
@@ -998,6 +1024,111 @@ describe('Today session draft over authenticated stateless MCP', () => {
         })
       } finally { await reopened.close() }
     } finally { await client.close() }
+  })
+
+  it('warns Today and invalidates an earlier preview after concerning feedback on a carried execution slot', async () => {
+    const { rows, report } = carriedWeek()
+    const { client, openClient, writes, updateDraft } = await connect({ rows })
+    try {
+      const pending = await prepareReady(client, { tzOffset, previewOnly: true })
+      const rest = { ...validDraft(pending.evidence.goals[0].id), title: 'Keep the scheduled rest day',
+        objective: 'Recover for the next planned session.', dayType: 'rest', warmUp: [], mainWork: [] }
+      const preview = show(pending.contextId, rest)
+      expect((await client.callTool(preview)).structuredContent).toMatchObject({ status: 'validated' })
+      rows.coach_checkins = [report]
+      seedCanonicalReview(rows, 'continue', '2026-10-18T12:00:00.000Z')
+      const saved = structuredClone(rows)
+      const reopened = await openClient()
+      try {
+        const today = await reopened.callTool(readToday())
+        expect(today._meta?.today).toMatchObject({ workoutRecommendation: { reviewBeforeTraining: true } })
+        const blocked = await reopened.callTool(prepare())
+        expect(blocked.structuredContent).toMatchObject({ status: 'review_required', message: expect.stringContaining('concerning pain') })
+        expect(blocked.structuredContent).not.toHaveProperty('contextId')
+        const stale = await reopened.callTool(preview)
+        expect(stale.isError).toBe(true)
+        expect(stale._meta?.sessionDraft).toBeUndefined()
+        for (const result of [today, blocked, stale]) {
+          expect(JSON.stringify(result)).not.toContain(report.responses.note)
+          expect(JSON.stringify(result)).not.toContain(report.id)
+        }
+        expect(rows).toEqual(saved)
+        expect(writes).not.toHaveBeenCalled()
+        expect(updateDraft).not.toHaveBeenCalled()
+      } finally { await reopened.close() }
+    } finally { await client.close() }
+  })
+
+  it('excludes foreign, superseded and same-day sessions and binds each carried ID to its own execution plan', async () => {
+    const { rows, report } = carriedWeek()
+    const slots = rows.coach_effective_prescribed_sessions
+    expect(slots.length).toBeGreaterThan(1)
+    slots[1].execution_plan_version_id = 'second-execution'
+    slots.push({ ...slots[0], id: 'retired-slot', plan_version_id: 'superseded-plan' })
+    rows.prescribed_sessions.push({ ...slots[0], id: 'same-day-other', plan_version_id: report.plan_version_id })
+    rows.coach_checkins = [
+      { ...report, id: 'foreign-owner', user_id: other },
+      { ...report, id: 'foreign-program', program_id: 'another-program' },
+      { ...report, id: 'superseded', prescribed_session_id: 'retired-slot' },
+      { ...report, id: 'same-day', prescribed_session_id: 'same-day-other' },
+      { ...report, id: 'wrong-plan', plan_version_id: 'second-execution' },
+      { ...report, id: 'wrong-slot', prescribed_session_id: slots[1].id },
+      { ...report, id: 'unrelated', plan_version_id: 'unrelated-plan' },
+      { ...report, id: 'wrong-type', checkin_type: 'daily' },
+    ]
+    const { db, traces, writes } = contextClient(rows)
+    const read = () => readActivePlanSafety(db, owner, 'program-one', 'accepted-one', clock)
+    expect(await read()).toEqual({ status: 'clear' })
+    expect(traces.every(trace => trace.limit <= 15 && trace.filters.some(([key, value]) => key === 'user_id' && value === owner))).toBe(true)
+    expect(traces.filter(trace => trace.table === 'coach_checkins')).toHaveLength(3)
+    rows.coach_checkins.push({ ...report, created_at: '2026-10-17T17:00:00.000Z' })
+    expect(await read()).toEqual({ status: 'hold', reason: 'concerning_feedback' })
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it.each(['plan read', 'slot read', 'unknown count', 'missing slot', 'foreign slot', 'changed prescription', 'bad feedback', 'carried read'])(
+    'fails closed without disclosing unavailable carried execution evidence for %s', async failure => {
+      const { rows, report } = carriedWeek()
+      rows.coach_checkins = [report]
+      const slots = rows.coach_effective_prescribed_sessions
+      if (failure === 'missing slot') slots.pop()
+      if (failure === 'foreign slot') slots[0].user_id = other
+      if (failure === 'changed prescription') slots[0].prescription = { title: 'Different work' }
+      if (failure === 'bad feedback') rows.coach_checkins[0].responses = { ...report.responses, sessionRpe: 11 }
+      const { db, writes } = contextClient(rows, {
+        failTable: failure === 'plan read' ? 'training_plan_versions' : failure === 'slot read' ? 'coach_effective_prescribed_sessions' : undefined,
+        unknownCountTable: failure === 'unknown count' ? 'coach_effective_prescribed_sessions' : undefined,
+        foreignRows: failure === 'foreign slot',
+        onRead: (table, read) => {
+          if (failure === 'carried read' && table === 'coach_checkins' && read === 2) throw new Error('private provider detail')
+        },
+      })
+      expect(await readActivePlanSafety(db, owner, 'program-one', 'accepted-one', clock)).toEqual({ status: 'unavailable' })
+      expect(writes).not.toHaveBeenCalled()
+    },
+  )
+
+  it('preserves direct concerning feedback when the reviewed execution projection is unavailable', async () => {
+    const { rows } = carriedWeek()
+    seedConcerningFeedback(rows, '2026-10-17T12:00:00.000Z')
+    const { db, writes } = contextClient(rows, { failTable: 'coach_effective_prescribed_sessions' })
+    expect(await readActivePlanSafety(db, owner, 'program-one', 'accepted-one', clock))
+      .toEqual({ status: 'hold', reason: 'concerning_feedback' })
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it.each(['pause_review', 'recover', 'replacement'] as const)('rechecks %s after the carried feedback read', async change => {
+    const { rows, report } = carriedWeek()
+    rows.coach_checkins = [report]
+    const { db, writes } = contextClient(rows, { onRead: (table, read) => {
+      if (table !== 'coach_checkins' || read !== 2) return
+      if (change === 'replacement') rows.training_programs[0].active_plan_version_id = 'accepted-two'
+      else seedCanonicalReview(rows, change)
+    } })
+    expect(await readActivePlanSafety(db, owner, 'program-one', 'accepted-one', clock)).toEqual(
+      change === 'replacement' ? { status: 'unavailable' } : { status: 'hold', reason: change },
+    )
+    expect(writes).not.toHaveBeenCalled()
   })
 
   it('blocks concerning feedback even after a newer ordinary plan review', async () => {
