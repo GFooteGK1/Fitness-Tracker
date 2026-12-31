@@ -41,7 +41,7 @@ export function createOwnedTodayRecoveryReader(authorize: AuthorizeContextReques
     }
     const readAt = new Date().toISOString()
     const date = formatUTCAsLocalDateWithOffset(readAt, tzOffset)
-    const recovery = projectTodayRecovery(projectContextRecovery(sources, readAt, date), tzOffset)
+    const recovery = projectTodayRecovery(projectContextRecovery(sources, readAt, date, tzOffset), tzOffset)
     return { date, recovery }
   }
 }
@@ -102,6 +102,7 @@ export function projectTodayRecovery(recovery: ReturnType<typeof projectContextR
   const { recovery: metric, sleep, strain } = recovery.metrics
   const { requestedLocalDate, utcDate } = recovery.calendarLabels
   function hasEarlierDate(reading: typeof metric, providerDate: string | null) {
+    if (reading.freshness) return reading.measurementTimingStatus === 'prior_day'
     // Use a retained source timestamp when available. Untimed storage dates
     // are UTC labels and can straddle a different local calendar day.
     if (reading.providerTiming.status === 'recorded' && providerDate) {
@@ -128,6 +129,7 @@ export function projectTodayRecovery(recovery: ReturnType<typeof projectContextR
   const hasRecoveryOrSleep = [recoveryScore, hrvMs, restingHeartRate, sleepPerformance, sleepInBedMs].some(value => value !== null)
   const stale = (earlierRecovery && storedMetric !== null) || (!hasRecoveryOrSleep && strainStatus === 'stale')
   const status = recovery.connected === false ? 'disconnected'
+    : recovery.localDayAlignment === 'verified' ? 'fresh'
     : stale ? 'stale'
       : !hasRecoveryOrSleep && strainScore === null ? 'unavailable'
         : recovery.syncEligible && metric.providerTiming.scoreSnapshotMatches ? 'saved' : 'unverified'
@@ -136,6 +138,7 @@ export function projectTodayRecovery(recovery: ReturnType<typeof projectContextR
   const pair = canDisplay && rpe !== null && at ? pairedScore : null
   return {
     status,
+    currentForLocalDate: metric.currentForLocalDate,
     lastSyncAt: recovery.batch.timeStatus === 'recorded' ? recovery.batch.lastSuccessfulBatchAt : null,
     storedDate: storedMetric ? metric.storedDate : null,
     recoveryScore,

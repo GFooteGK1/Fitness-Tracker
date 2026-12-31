@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { scoredRows, timedRows } from '../fixtures/whoop-context'
+import { projectTodayRecovery } from '@/app/lib/coach/recovery-today-app'
 import { readCoachingContext } from '@/app/lib/coach/coaching-context-server'
 import { projectContextRecovery } from '@/app/lib/coach/external-recovery-context'
 import { contextClient, contextNow, contextRows } from '../fixtures/coaching-context'
@@ -7,29 +9,82 @@ import type { ContextSource } from '@/app/lib/coach/coaching-context'
 const sleepId = '12345678-1234-1234-1234-123456789abc'
 const columns = ['provider_created_at', 'provider_updated_at', 'provider_interval_start', 'provider_interval_end',
   'provider_timezone_offset', 'provider_score_state', 'timing_ingested_at', 'timing_mapping_version', 'timing_provenance']
-function timedRows() {
-  const rows = contextRows()
-  for (const [table, role] of [['whoop_recovery', 'none'], ['whoop_sleep', 'sleep'], ['whoop_cycles', 'cycle']]) {
-    Object.assign(rows[table][0], { provider_created_at: '2026-10-18T05:10:00.123456-05:00',
-      provider_updated_at: '2026-10-18T10:10:00.123457Z', timing_ingested_at: '2026-10-18T11:00:00.123456Z',
-      provider_interval_start: role === 'none' ? null : '2026-10-18T01:00:00.123456Z',
-      provider_interval_end: role === 'sleep' ? '2026-10-18T09:00:00.123456Z' : null,
-      provider_timezone_offset: role === 'none' ? null : '-05:00', provider_score_state: 'SCORED',
-      timing_mapping_version: 'whoop_timing_owner_v1', timing_provenance: { source: 'provider_payload', intervalRole: role,
-        legacyDate: 'unchanged_not_measurement_day', observationTime: 'not_assigned' } })
-  }
-  rows.whoop_recovery[0].provider_sleep_id = sleepId
-  rows.whoop_sleep[0].sleep_id = sleepId; rows.whoop_sleep[0].provider_cycle_id = '12'
-  return rows
-}
-function project(rows = timedRows(), now = contextNow) {
+function project(rows = timedRows(), now = contextNow, day = '2026-10-18', offset = 300) {
   const available = (table: string): ContextSource => ({ status: 'available', rows: rows[table], count: rows[table].length })
   return projectContextRecovery({ connection: available('whoop_tokens'), sync: available('whoop_sync_status'),
-    recovery: available('whoop_recovery'), sleep: available('whoop_sleep'), strain: available('whoop_cycles') }, now, '2026-10-18')
+    recovery: available('whoop_recovery'), sleep: available('whoop_sleep'), strain: available('whoop_cycles') }, now, day, offset)
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
-describe('retained WHOOP timing facts without measurement-freshness claims', () => {
+describe('retained WHOOP timing and local-day freshness', () => {
+  it('uses the latest main sleep and associated scored cycle, independently of UTC and batch labels', async () => {
+    vi.useFakeTimers(); vi.setSystemTime('2026-10-19T04:59:59Z')
+    const rows = scoredRows()
+    rows.whoop_sleep.push({ ...rows.whoop_sleep[0], id: 'z', sleep_id: 'other', provider_interval_end: '2026-10-18T08:00:00Z' })
+    rows.whoop_sleep.push({ ...rows.whoop_sleep[0], id: 'zz', is_nap: true, provider_interval_end: '2026-10-18T10:00:00Z' })
+    const { db, writes } = contextClient(rows)
+    const result = await readCoachingContext(db, new URLSearchParams({ tzOffset: '300' }))
+    const { recovery, sleep, strain } = result.recovery.metrics
+    for (const m of [recovery, sleep, strain]) expect(m).toMatchObject({
+      usableAsCurrent: true, currentForLocalDate: '2026-10-18', status: 'current', storedDateStatus: 'historical_label',
+      observedAt: null, measurementAgeMs: null,
+    })
+    expect(recovery.freshness).toMatchObject({ basis: 'linked_sleep_end', at: sleep.intervalEnd })
+    expect(sleep.freshness).toMatchObject({ basis: 'sleep_end', at: sleep.intervalEnd })
+    expect(strain.freshness).toMatchObject({ basis: 'open_cycle_update', at: strain.providerUpdatedAt })
+    expect(result.gaps.filter(gap => gap.startsWith('whoop_'))).toEqual([])
+    expect(projectTodayRecovery(result.recovery, 300).status).toBe('fresh')
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('shows the new local day east of UTC while retaining the prior UTC label', () => {
+    const rows = scoredRows()
+    for (const key of ['whoop_sleep', 'whoop_cycles', 'whoop_recovery']) {
+      Object.assign(rows[key][0], { provider_updated_at: '2026-10-18T22:15:00Z', timing_ingested_at: '2026-10-18T22:30:00Z' })
+      if (key !== 'whoop_recovery') Object.assign(rows[key][0], {
+        provider_timezone_offset: '+09:00', provider_interval_start: '2026-10-18T14:00:00Z' })
+    }
+    rows.whoop_sleep[0].provider_interval_end = '2026-10-18T22:00:00Z'
+    const result = project(rows, '2026-10-18T23:00:00Z', '2026-10-19', -540)
+    expect(projectTodayRecovery(result, -540)).toMatchObject({
+      status: 'fresh', currentForLocalDate: '2026-10-19', storedDate: '2026-10-18',
+    })
+  })
+
+  it('expires at local midnight even with a new sync and a late update to yesterday’s cycle', () => {
+    const rows = scoredRows(), now = '2026-10-19T05:00:00Z'
+    rows.whoop_sync_status[0].last_sync_at = now
+    for (const key of ['whoop_cycles', 'whoop_recovery']) Object.assign(rows[key][0], {
+      provider_updated_at: now, timing_ingested_at: now, date: '2026-10-19' })
+    const result = project(rows, now, '2026-10-19')
+    expect(result.metrics.recovery.status).toBe('stale')
+    expect(projectTodayRecovery(result, 300).status).toBe('stale')
+    for (const m of Object.values(result.metrics)) expect(m.usableAsCurrent).toBe(false)
+  })
+
+  it.each([
+    ['whoop_sleep', 'provider_timezone_offset', '-10:00'], ['whoop_sleep', 'is_nap', true],
+    ['whoop_sleep', 'provider_score_state', 'PENDING_SCORE'], ['whoop_sleep', 'provider_interval_end', '2026-10-18T11:00:00Z'],
+    ['whoop_sleep', 'user_id', 'other'], ['whoop_sync_status', 'status', 'error'],
+    ['whoop_sync_status', 'last_sync_at', '2026-10-17T11:00:00Z'],
+  ] as const)('does not upgrade ambiguous or ineligible %s.%s', (table, key, value) => {
+    const rows = scoredRows(); rows[table][0][key] = value
+    for (const m of Object.values(project(rows).metrics)) expect(m.usableAsCurrent).toBe(false)
+  })
+
+  it.each([
+    ['whoop_recovery', 'cycle_id', 13, 'recovery'], ['whoop_recovery', 'recovery_score', 72, 'recovery'],
+    ['whoop_recovery', 'provider_sleep_id', '11245678-1234-1234-1234-123456789abc', 'recovery'],
+    ['whoop_cycles', 'cycle_id', 15, 'strain'], ['whoop_cycles', 'strain', 22, 'strain'],
+    ['whoop_cycles', 'provider_interval_end', '2026-10-18T10:00:00Z', 'strain'],
+    ['whoop_cycles', 'timing_ingested_at', '2026-10-18T12:00:00.000001Z', 'strain'],
+  ] as const)('withholds only the affected score for %s.%s', (table, key, value, kind) => {
+    const rows = scoredRows(); rows[table][0][key] = value
+    const result = project(rows)
+    for (const [name, m] of Object.entries(result.metrics)) expect(m.usableAsCurrent).toBe(name !== kind)
+    expect(projectTodayRecovery(result, 300).status).not.toBe('fresh')
+  })
+
   it.each(['12', '-12', '-9007199254740991', '9007199254740991'])('accepts canonical stored TEXT cycle IDs through owned SELECTs (%s)', async id => {
     vi.useFakeTimers(); vi.setSystemTime(contextNow)
     const rows = timedRows(); rows.whoop_recovery[0].cycle_id = id; rows.whoop_cycles[0].cycle_id = id
@@ -40,7 +95,7 @@ describe('retained WHOOP timing facts without measurement-freshness claims', () 
     for (const kind of ['recovery', 'strain'] as const) {
       expect(result.recovery.metrics[kind].record?.cycle_id).toBe(id)
       expect(result.recovery.metrics[kind].providerTiming).toMatchObject({ status: 'recorded', issues: [] })
-      expect(result.recovery.metrics[kind].usableAsCurrent).toBe(false)
+      expect(result.recovery.metrics[kind].usableAsCurrent).toBe(kind === 'strain')
     }
     expect(writes).not.toHaveBeenCalled()
   })
@@ -54,7 +109,7 @@ describe('retained WHOOP timing facts without measurement-freshness claims', () 
     const rows = timedRows(), { db, traces, writes } = contextClient(rows)
     const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('Forbidden network'))
     const r = (await readCoachingContext(db, new URLSearchParams({ tzOffset: '300' }))).recovery
-    expect(r.viewVersion).toBe('external-recovery-timing-2')
+    expect(r.viewVersion).toBe('external-recovery-timing-3')
     expect(r.metrics.recovery).toMatchObject({ providerCreatedAt: rows.whoop_recovery[0].provider_created_at,
       providerUpdatedAt: rows.whoop_recovery[0].provider_updated_at, lastRecordIngestedAt: rows.whoop_recovery[0].timing_ingested_at,
       intervalStart: null, intervalEnd: null, providerTimezoneOffset: null,
@@ -62,11 +117,12 @@ describe('retained WHOOP timing facts without measurement-freshness claims', () 
         provenance: rows.whoop_recovery[0].timing_provenance, sourceLink: { sleepId, cycleId: null, verification: 'not_joined' } } })
     expect(r.metrics.sleep).toMatchObject({ intervalStart: rows.whoop_sleep[0].provider_interval_start,
       intervalEnd: rows.whoop_sleep[0].provider_interval_end, providerTimezoneOffset: '-05:00',
-      providerTiming: { status: 'recorded', sourceLink: { cycleId: '12', verification: 'not_joined' } } })
+      providerTiming: { status: 'recorded', sourceLink: { cycleId: '12', verification: 'matched_cycle' } } })
     expect(r.metrics.strain).toMatchObject({ intervalEnd: null, providerTiming: { status: 'recorded', issues: [] } })
-    for (const metric of Object.values(r.metrics)) expect(metric).toMatchObject({ usableAsCurrent: false, observedAt: null,
-      capturedAt: null, measurementAgeMs: null, sourceDateBasis: 'UTC', measurementTimingStatus: 'unrecorded' })
-    expect(r.localDayAlignment).toBe('unverified'); expect(r.batch.schedulerExecutionVerified).toBe(false)
+    for (const metric of Object.values(r.metrics)) expect(metric).toMatchObject({ observedAt: null,
+      capturedAt: null, measurementAgeMs: null, sourceDateBasis: 'UTC' })
+    expect(r.metrics.recovery.usableAsCurrent).toBe(false)
+    expect(r.localDayAlignment).toBe('partial'); expect(r.batch.schedulerExecutionVerified).toBe(false)
     const recoveryReads = traces.filter(t => ['whoop_recovery', 'whoop_sleep', 'whoop_cycles'].includes(t.table)
       && !t.columns.split(',').includes('kilojoules'))
     expect(recoveryReads).toHaveLength(6)

@@ -8,6 +8,7 @@ import { readActivePlanSafety } from '../../app/lib/coach/coaching-decision-cont
 import { recommendationScope } from '../../app/lib/recommendations/context'
 import { coachingDecisionRows } from '../fixtures/coaching-decision-record'
 import { contextClient, contextRows, type ContextRows } from '../fixtures/coaching-context'
+import { scoredRows } from '../fixtures/whoop-context'
 import { intent } from '../fixtures/personalized-coaching/intent'
 import { workSnapshot } from '../fixtures/coach-performed-work'
 import { reviewedRollingWeek } from '../fixtures/reviewed-rolling-week'
@@ -245,6 +246,20 @@ describe('Today session draft over authenticated stateless MCP', () => {
   })
 
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
+
+  it('dates advisory recovery by the linked wake day even after UTC midnight', async () => {
+    const rows = scoredRows(seedRows())
+    const { client, writes } = await connect({ rows })
+    try {
+      const response = await client.callTool(prepare({ tzOffset, previewOnly: true }))
+      expect(response.structuredContent).toMatchObject({ status: 'ready', evidence: { whoopRecovery: {
+        status: 'current', recoveryScore: 71, usableAsCurrent: true, advisoryOnly: true,
+        currentForLocalDate: localDate, providerUpdatedAt: rows.whoop_recovery[0].provider_updated_at,
+        freshness: { basis: 'linked_sleep_end', at: rows.whoop_sleep[0].provider_interval_end },
+      } } })
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
 
   it('asks once about missing overall priority-session effort and carries corrected evidence across reopen', async () => {
     const { client, openClient, rows, writes, updateDraft } = await connect()

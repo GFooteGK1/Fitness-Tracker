@@ -90,3 +90,5 @@
 - [ADR-0060: Dated body composition in Nutrition](ADR-0060-dated-body-composition.md) — owner-scoped manual weigh-ins, dated trends and calorie log coverage.
 
 - [ADR-0062 – Correct a linked coaching goal](ADR-0062-linked-coaching-goal.md) — one owner transaction for an event-linked goal and its legacy wording.
+
+- [ADR-0068 – Date WHOOP scores by the local wake day](ADR-0068-whoop-local-day.md) — shared freshness rules for coaching, Today and session drafts.

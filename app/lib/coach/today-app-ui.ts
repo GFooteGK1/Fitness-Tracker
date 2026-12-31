@@ -886,7 +886,7 @@ ${mcpHostBridgeScript}
 
       function renderRecovery(recovery) {
         const readings = JSON.stringify([
-          recovery.recoveryScore, recovery.recoveryScoreStatus, recovery.storedDate, recovery.recoveryUpdatedAt,
+          recovery.status, recovery.currentForLocalDate, recovery.recoveryScore, recovery.recoveryScoreStatus, recovery.storedDate, recovery.recoveryUpdatedAt,
           recovery.hrvMs, recovery.restingHeartRate, recovery.sleepPerformance, recovery.sleepScoreStatus,
           recovery.sleepStoredDate, recovery.sleepUpdatedAt, recovery.sleepEndedAt, recovery.sleepInBedMinutes,
           recovery.strainScore, recovery.strainStatus, recovery.strainStoredDate, recovery.strainUpdatedAt,
@@ -925,8 +925,9 @@ ${mcpHostBridgeScript}
         const score = recovery.recoveryScore;
         const freshness = recovery.recoveryScoreStatus === 'stale' ? 'stale'
           : recovery.recoveryScoreStatus === 'unavailable' ? 'unavailable' : recovery.status;
+        const progressDate = recovery.currentForLocalDate || recovery.storedDate;
         byId('progress-recovery').textContent = isScore(score, 100) && ['fresh', 'saved', 'unverified', 'stale'].includes(freshness)
-          ? percent(score) + ' · ' + labels[freshness] + (recovery.storedDate ? ' · ' + recovery.storedDate : '')
+          ? percent(score) + ' · ' + labels[freshness] + (progressDate ? ' · ' + progressDate : '')
           : 'Recovery unavailable';
         const zone = !isScore(score, 100) ? '' : score >= 67 ? 'high' : score >= 34 ? 'moderate' : 'low';
         byId('recovery-overview').dataset.zone = zone;

@@ -1,3 +1,4 @@
+import { formatUTCAsLocalDateWithOffset, isValidTimezoneOffset } from '../timezone-utils'
 import { isWhoopCycleId } from '../whoop/validation'
 import type { ContextRow, ContextSource } from './coaching-context'
 import { isWhoopSyncEligible } from '../agents/whoop-context-eligibility'
@@ -128,7 +129,7 @@ export function qualifiedRecoveryBefore(row: ContextRow, workoutAt: string, asOf
  * rows have only a UTC ingest date label and storage time; batch time cannot fill gaps.
  * This projection never diagnoses readiness or causes provider/token/sync effects.
  */
-export function projectContextRecovery(sources: Record<string, ContextSource>, asOf: string, localDate: string) {
+export function projectContextRecovery(sources: Record<string, ContextSource>, asOf: string, localDate: string, tzOffset?: number) {
   const sync = sources.sync.status === 'available' ? sources.sync.rows[0] ?? null : null
   const connected = sources.connection.status === 'available' ? true : sources.connection.status === 'missing' ? false : null
   const now = Date.parse(asOf), utcDate = new Date(now).toISOString().slice(0, 10)
@@ -155,7 +156,7 @@ export function projectContextRecovery(sources: Record<string, ContextSource>, a
     const value = row?.[key === 'recovery' ? 'recovery_score' : key === 'sleep' ? 'sleep_performance_percentage' : 'strain']
     const status = source.status !== 'available' ? source.status : !date ? 'invalid'
       : dateStatus === 'future' || storageTimeStatus === 'future' ? 'future'
-        : value == null ? 'missing_metric' : typeof value !== 'number' || !Number.isFinite(value) ? 'invalid'
+        : value == null ? 'missing_metric' : typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > (key === 'strain' ? 21 : 100) ? 'invalid'
           : dateStatus === 'historical_label' ? 'stale' : !eligible ? 'sync_ineligible' : 'timing_unverified'
     return { status, usableAsCurrent: false as const, sourceDateBasis: 'UTC' as const,
       observedAt: null, capturedAt: null, timestampPrecision: 'date_only' as const,
@@ -165,11 +166,56 @@ export function projectContextRecovery(sources: Record<string, ContextSource>, a
       measurementAgeMs: null, measurementTimingStatus: 'unrecorded' as const,
       ...retainedTiming(row, key, asOf),
       source: { provider: 'WHOOP', table: key === 'strain' ? 'whoop_cycles' : `whoop_${key}`,
-        status: source.status, count: source.count, selection: 'latest_stored_date_then_id_desc',
+        status: source.status, count: source.count, selection: 'latest_stored_date_then_provider_time_then_id_desc',
         filter: key === 'sleep' ? 'non_nap' : null, athleteCoverage: 'unknown' },
       record: record(row, fields[key]) }
   }
-  return { viewVersion: 'external-recovery-timing-2', connected, connectionSourceStatus: sources.connection.status,
+  const recovery = metric('recovery'), sleep = metric('sleep'), strain = metric('strain')
+  type Reading = typeof sleep
+  const owner = sources.connection.rows[0]?.user_id
+  const canDate = typeof tzOffset === 'number' && Number.isInteger(tzOffset) && isValidTimezoneOffset(tzOffset)
+    && formatUTCAsLocalDateWithOffset(asOf, tzOffset) === localDate
+  function scored(reading: Reading) {
+    return typeof owner === 'string' && !!owner && sync?.user_id === owner && reading.record?.user_id === owner
+      && reading.source.status === 'available' && ['timing_unverified', 'stale', 'sync_ineligible'].includes(reading.status)
+      && reading.providerTiming.status === 'recorded' && reading.providerTiming.scoreState === 'SCORED'
+  }
+  // A sleep interval can cross midnight. Only the wake day anchors this cycle.
+  const wake = providerInstant(sleep.intervalEnd)
+  const mainSleep = scored(sleep) && sleep.record?.is_nap === false && wake
+    && providerInstant(sleep.intervalStart)!.us < wake.us && providerInstant(sleep.providerUpdatedAt)!.us >= wake.us
+  const cycle = sleep.providerTiming.sourceLink.cycleId
+  const linkedRecovery = !!mainSleep && scored(recovery) && recovery.providerTiming.scoreSnapshotMatches
+    && recovery.providerTiming.sourceLink.sleepId === sleep.record?.sleep_id && String(recovery.record?.cycle_id) === cycle
+    && providerInstant(recovery.providerUpdatedAt)!.us >= wake.us
+  const linkedCycle = !!mainSleep && scored(strain) && String(strain.record?.cycle_id) === cycle
+    && strain.intervalEnd === null && providerInstant(strain.intervalStart)!.us <= wake.us
+    && providerInstant(strain.providerUpdatedAt)!.us >= wake.us
+
+  function dated(reading: Reading, basis: 'sleep_end' | 'linked_sleep_end' | 'open_cycle_update', qualified: boolean) {
+    const anchor = basis === 'open_cycle_update' ? reading.providerUpdatedAt : sleep.intervalEnd
+    const offset = basis === 'open_cycle_update' ? strain.providerTimezoneOffset : sleep.providerTimezoneOffset
+    if (!canDate || !qualified || !anchor || !offset) return { ...reading, currentForLocalDate: null, freshness: null }
+    const day = formatUTCAsLocalDateWithOffset(anchor, tzOffset)
+    const providerOffset = (offset[0] === '-' ? 1 : -1) * (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4)))
+    const agrees = day === formatUTCAsLocalDateWithOffset(anchor, providerOffset)
+    const timing = !agrees ? 'timezone_conflict' : day < localDate ? 'prior_day' : 'current_day'
+    const current = eligible && timing === 'current_day'
+    const link = reading.providerTiming.sourceLink
+    return { ...reading, status: current ? 'current' : !agrees ? 'timing_unverified' : day < localDate ? 'stale' : 'sync_ineligible',
+      usableAsCurrent: current, currentForLocalDate: current ? localDate : null, measurementTimingStatus: timing,
+      timestampPrecision: 'provider_instant', freshness: { basis, at: anchor, localDate: day },
+      providerTiming: { ...reading.providerTiming, sourceLink: { ...link,
+        verification: basis === 'linked_sleep_end' ? 'matched_sleep' : linkedCycle ? 'matched_cycle' : 'not_joined' } } }
+  }
+  const sleepReading = dated(sleep, 'sleep_end', !!mainSleep)
+  const metrics = {
+    recovery: dated(recovery, 'linked_sleep_end', linkedRecovery),
+    sleep: sleepReading,
+    strain: dated(strain, 'open_cycle_update', linkedCycle && sleepReading.measurementTimingStatus === 'current_day'),
+  }
+  const currentCount = Object.values(metrics).filter(m => m.usableAsCurrent).length
+  return { viewVersion: 'external-recovery-timing-3', connected, connectionSourceStatus: sources.connection.status,
     syncEligible: eligible, syncEligibilityMeaning: 'existing_24h_batch_source_rule_not_measurement_freshness',
     lastSyncAt, syncStatus, syncSourceStatus: sources.sync.status,
     batch: { lastSuccessfulBatchAt: lastSyncAt, timeStatus: batchTimeStatus,
@@ -180,9 +226,9 @@ export function projectContextRecovery(sources: Record<string, ContextSource>, a
       processedCounts, countMeaning: 'last_recorded_successful_batch_upsert_counts_not_new_measurements',
       nextSyncHintAt, nextSyncHintInPast: nextSyncHintAt ? Date.parse(nextSyncHintAt) < now : null,
       schedulerExecutionVerified: false },
-    localDayAlignment: 'unverified' as const,
+    localDayAlignment: currentCount === 3 ? 'verified' : currentCount ? 'partial' : 'unverified',
     calendarLabels: { utcDate, requestedLocalDate: localDate, equal: utcDate === localDate,
       verifiesMeasurementDay: false },
-    diagnosis: 'measurement_freshness_and_provider_availability_undetermined_from_stored_evidence',
-    metrics: { recovery: metric('recovery'), sleep: metric('sleep'), strain: metric('strain') } }
+    diagnosis: currentCount ? 'current_metrics_are_local_day_snapshots_as_of_provider_update_not_live' : 'measurement_freshness_and_provider_availability_undetermined_from_stored_evidence',
+    metrics }
 }

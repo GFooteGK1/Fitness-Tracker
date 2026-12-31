@@ -222,8 +222,10 @@ function draftRecovery(metric: Context['recoveryMetric']) {
   const score = contextObject(record) ? record.recovery_score : null
   return {
     status, storedDate, sourceDateBasis, dateMeaning, usableAsCurrent, advisoryOnly: true as const,
+    ...(usableAsCurrent ? { currentForLocalDate: metric.currentForLocalDate, freshness: metric.freshness,
+      providerUpdatedAt: metric.providerUpdatedAt } : {}),
     athleteCoverage: metric.source.athleteCoverage,
-    recoveryScore: ['stale', 'sync_ineligible', 'timing_unverified'].includes(status)
+    recoveryScore: ['current', 'stale', 'sync_ineligible', 'timing_unverified'].includes(status)
       && typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : null,
   }
 }
