@@ -1,5 +1,7 @@
 # Architecture decisions
 
+- [ADR-0067 — Coordinate WHOOP renewal](ADR-0067-whoop-renewal.md) — one renewal path across scheduled and interactive requests.
+
 - [ADR-0066 — Matched WHOOP periods in Nutrition Trends](ADR-0066-matched-trends.md) — provisional logged differences and cycle coverage in the plugin.
 
 - [ADR-0065 — Athlete-approved training weeks in chat](ADR-0065-chat-training-weeks.md) — proposed draft, review and activation for Today.

@@ -47,14 +47,18 @@ import { refreshAccessToken as refreshTokenAPI } from '@/app/lib/whoop/api-clien
  *   - from('whoop_sync_status').update(...).eq('user_id', ...)
  */
 function createMockSupabase(tokenData: any) {
-  const mockSingle = vi.fn().mockResolvedValue({ data: tokenData, error: tokenData ? null : { code: 'PGRST116', message: 'No rows returned' } });
+  const row = tokenData && { id: 'row-1', updated_at: '2025-01-01T00:00:00Z', ...tokenData };
+  const mockSingle = vi.fn().mockResolvedValue({ data: row, error: tokenData ? null : { code: 'PGRST116', message: 'No rows returned' } });
   const mockEq = vi.fn().mockReturnValue({ single: mockSingle });
   const mockSelect = vi.fn().mockReturnValue({ eq: mockEq });
   const mockUpsert = vi.fn().mockResolvedValue({ data: null, error: null });
   const mockDeleteEq = vi.fn().mockResolvedValue({ data: null, error: null });
   const mockDelete = vi.fn().mockReturnValue({ eq: mockDeleteEq });
-  const mockUpdateEq = vi.fn().mockResolvedValue({ data: null, error: null });
-  const mockUpdate = vi.fn().mockReturnValue({ eq: mockUpdateEq });
+  const mockUpdate = vi.fn((patch) => {
+    const write = async () => ({ data: Object.assign(row, patch), error: null });
+    const chain = { eq: () => chain, select: () => ({ maybeSingle: write, single: write }) };
+    return chain;
+  });
 
   const mockSupabase: any = {
     from: vi.fn().mockReturnValue({
@@ -303,7 +307,7 @@ describe('Session Initialization - Property Tests', () => {
       accessToken: newAccessToken,
       refreshToken: sessionData.refreshToken,
       expiresAt: newExpiresAt,
-      scope: sessionData.scope
+      scope: sessionData.scope.join(' ')
     });
 
     // Act: Initialize connection (should trigger proactive refresh)
@@ -313,7 +317,8 @@ describe('Session Initialization - Property Tests', () => {
     expect(initialized).toBe(true);
 
     // Property: System should attempt proactive refresh for expiring tokens
-    // (Note: In real implementation, this would update the database)
+    expect(refreshTokenAPI).toHaveBeenCalledWith(sessionData.refreshToken);
+    expect((await getTokens(sessionData.userId))?.accessToken).toBe(newAccessToken);
 
     consoleWarnSpy.mockRestore();
   });

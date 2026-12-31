@@ -386,7 +386,7 @@ describe('WHOOP Token Service - Task 3 Methods', () => {
         consoleErrorSpy.mockRestore();
       });
 
-      it('should clean up corrupted tokens after decryption failure', async () => {
+      it('leaves credentials intact on a decryption failure', async () => {
         const userId = 'test-user-123';
         const mockData = {
           user_id: userId,
@@ -409,8 +409,7 @@ describe('WHOOP Token Service - Task 3 Methods', () => {
 
         await tokenService.retrieveTokens(userId);
 
-        // Verify cleanup was attempted
-        expect(mockSupabase.delete).toHaveBeenCalled();
+        expect(mockSupabase.delete).not.toHaveBeenCalled();
 
         consoleErrorSpy.mockRestore();
       });

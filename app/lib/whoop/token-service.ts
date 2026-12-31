@@ -18,75 +18,127 @@ import type { WhoopTokens, TokenValidationResult } from '../types/whoop';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isWhoopTimingOwner } from './timing-owner';
 
-/**
- * Existing trusted client from the authenticated owner-only cron GET.
- * No cookie fallback or destructive credential cleanup in this system path.
- * Legacy token APIs below retain their session-scoped behavior.
- */
-class OwnerCronTokenError extends Error {}
+const RENEW_BEFORE_MS = 5 * 60_000;
+const CLAIM_MS = 30_000;
+
+class TokenError extends Error {}
+class RenewalFailed extends TokenError {}
+
+async function readGrant(client: SupabaseClient, userId: string) {
+  const { data, error } = await client.from('whoop_tokens')
+    .select('id,user_id,access_token_encrypted,refresh_token_encrypted,expires_at,scope,updated_at')
+    .eq('user_id', userId).single();
+  if (error || !data || data.user_id !== userId) {
+    throw new TokenError('No WHOOP tokens found for user');
+  }
+  const tokens = decryptTokens(data.access_token_encrypted, data.refresh_token_encrypted);
+  const expiresAt = new Date(data.expires_at);
+  if (typeof data.expires_at !== 'string' || !Number.isFinite(expiresAt.getTime())
+    || typeof tokens.accessToken !== 'string' || !tokens.accessToken
+    || typeof tokens.refreshToken !== 'string' || !tokens.refreshToken) {
+    throw new TokenError('Invalid stored WHOOP credentials');
+  }
+  return { row: data, tokens: { ...tokens, expiresAt, scope: data.scope } };
+}
+
+type Grant = Awaited<ReturnType<typeof readGrant>>;
+
+// Postgres rechecks these conditions when a waiting UPDATE acquires the row.
+// Never put token material in a PostgREST URL. A reconnect writes a new
+// expiry and version, and a disconnect removes the row entirely.
+function updateGrant(client: SupabaseClient, { row }: Grant, values: Record<string, string>) {
+  const query = client.from('whoop_tokens').update(values)
+    .eq('user_id', row.user_id).eq('id', row.id).eq('expires_at', row.expires_at);
+  return row.updated_at === null
+    ? query.is('updated_at', null)
+    : query.eq('updated_at', row.updated_at);
+}
+
+async function awaitRotation(client: SupabaseClient, userId: string) {
+  // Bound waiting for another instance. Never replay its single-use request.
+  // Cover the ten-second exchange deadline plus time for persistence.
+  for (const delay of [100, 250, 500, 1000, 1500, 2000, 2500, 2500, 2500, 2500]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    const { tokens } = await readGrant(client, userId);
+    if (tokens.expiresAt.getTime() - Date.now() >= RENEW_BEFORE_MS) return tokens;
+  }
+  throw new TokenError('WHOOP renewal in progress. Retry shortly.');
+}
+
+async function saveRotation(client: SupabaseClient, grant: Grant, rotated: WhoopTokens) {
+  const encrypted = encryptTokens(rotated.accessToken, rotated.refreshToken);
+  const values = {
+    access_token_encrypted: encrypted.accessTokenEncrypted,
+    refresh_token_encrypted: encrypted.refreshTokenEncrypted,
+    expires_at: rotated.expiresAt.toISOString(),
+    scope: rotated.scope,
+    updated_at: new Date().toISOString(),
+  };
+  // WHOOP has already rotated. Resolve a lost acknowledgement or retry only
+  // this exact conditional write, never a second exchange with the old grant.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { data, error } = await updateGrant(client, grant, values).select('user_id').single();
+      if (!error && data?.user_id === grant.row.user_id) return;
+    } catch { /* Read back before considering a retry. */ }
+    const observed = await readGrant(client, grant.row.user_id).catch(() => null);
+    // A database outage can affect readback too. The same version guard
+    // still prevents a retry from replacing a newer grant or reconnect.
+    if (!observed) continue;
+    const { row } = observed;
+    if (row.id !== grant.row.id) break;
+    if (row.refresh_token_encrypted === values.refresh_token_encrypted
+      && row.access_token_encrypted === values.access_token_encrypted) return;
+    if (row.updated_at !== grant.row.updated_at || row.expires_at !== grant.row.expires_at
+      || row.refresh_token_encrypted !== grant.row.refresh_token_encrypted) break;
+  }
+  throw new TokenError('WHOOP renewal could not be saved');
+}
+
+async function currentTokens(client: SupabaseClient, userId: string): Promise<WhoopTokens> {
+  try {
+    const grant = await readGrant(client, userId);
+    const { row, tokens } = grant;
+    if (tokens.expiresAt.getTime() - Date.now() >= RENEW_BEFORE_MS) return tokens;
+
+    // A recently touched, still-expiring row is claimed, even across workers.
+    // Leave the timestamp after failure to suppress simultaneous retries.
+    if (row.updated_at && Date.now() - Date.parse(row.updated_at) < CLAIM_MS) {
+      return await awaitRotation(client, userId);
+    }
+    const { data, error } = await updateGrant(client, grant, { updated_at: new Date().toISOString() })
+      .select('user_id,updated_at,refresh_token_encrypted').maybeSingle();
+    if (error) throw new TokenError('WHOOP renewal claim failed');
+    if (!data) return await awaitRotation(client, userId);
+    const claimTime = Date.parse(data.updated_at);
+    if (data.user_id !== userId || data.refresh_token_encrypted !== row.refresh_token_encrypted
+      || !Number.isFinite(claimTime) || Date.now() - claimTime >= CLAIM_MS - 10_000) {
+      throw new TokenError('WHOOP renewal claim changed');
+    }
+
+    const rotated = await refreshTokenAPI(tokens.refreshToken).catch(() => {
+      throw new RenewalFailed('Failed to refresh WHOOP access token');
+    });
+    if (!rotated || typeof rotated.accessToken !== 'string' || !rotated.accessToken
+      || typeof rotated.refreshToken !== 'string' || !rotated.refreshToken || typeof rotated.scope !== 'string'
+      || !(rotated.expiresAt instanceof Date) || !Number.isFinite(rotated.expiresAt.getTime())
+      || rotated.expiresAt.getTime() <= Date.now()) {
+      throw new TokenError('Invalid WHOOP renewal response');
+    }
+    await saveRotation(client, { ...grant, row: { ...row, updated_at: data.updated_at } }, rotated);
+    return rotated;
+  } catch (error) {
+    if (error instanceof TokenError) throw error;
+    // Do not propagate provider responses, encryption errors or database details.
+    throw new TokenError('WHOOP token operation failed');
+  }
+}
 
 export async function getOwnerCronAccessToken(userId: string, client: SupabaseClient): Promise<string> {
   if (!client || !isWhoopTimingOwner(userId)) {
     throw new Error('Invalid owner WHOOP cron token context');
   }
-  try {
-    const { data, error } = await client.from('whoop_tokens')
-      .select('user_id,access_token_encrypted,refresh_token_encrypted,expires_at,scope')
-      .eq('user_id', userId).single();
-    if (error || !data || data.user_id !== userId) {
-      throw new OwnerCronTokenError('Owner WHOOP credentials unavailable');
-    }
-    let tokens: ReturnType<typeof decryptTokens>;
-    try {
-      tokens = decryptTokens(data.access_token_encrypted, data.refresh_token_encrypted);
-    } catch {
-      throw new OwnerCronTokenError('Owner WHOOP credentials unreadable');
-    }
-    const expiresAt = typeof data.expires_at === 'string' ? new Date(data.expires_at).getTime() : NaN;
-    if (!Number.isFinite(expiresAt) || typeof tokens.accessToken !== 'string' || !tokens.accessToken
-      || typeof tokens.refreshToken !== 'string' || !tokens.refreshToken) {
-      throw new OwnerCronTokenError('Owner WHOOP credentials invalid');
-    }
-    if (expiresAt - Date.now() >= 5 * 60 * 1000) return tokens.accessToken;
-
-    // Expired access may still have a usable refresh grant. Persist rotation before use.
-    let rotated: WhoopTokens;
-    try {
-      rotated = await refreshTokenAPI(tokens.refreshToken);
-    } catch {
-      // Provider errors can contain sensitive response bodies; retain no raw details.
-      throw new OwnerCronTokenError('Owner WHOOP token refresh failed');
-    }
-    if (!rotated || typeof rotated.accessToken !== 'string' || !rotated.accessToken
-      || typeof rotated.refreshToken !== 'string' || !rotated.refreshToken || typeof rotated.scope !== 'string'
-      || !(rotated.expiresAt instanceof Date) || !Number.isFinite(rotated.expiresAt.getTime())
-      || rotated.expiresAt.getTime() <= Date.now()) {
-      throw new OwnerCronTokenError('Owner WHOOP refreshed credentials invalid');
-    }
-    let encrypted: ReturnType<typeof encryptTokens>;
-    try {
-      encrypted = encryptTokens(rotated.accessToken, rotated.refreshToken);
-    } catch {
-      throw new OwnerCronTokenError('Owner WHOOP refreshed credentials could not be encrypted');
-    }
-    const { data: saved, error: saveError } = await client.from('whoop_tokens').update({
-      access_token_encrypted: encrypted.accessTokenEncrypted,
-      refresh_token_encrypted: encrypted.refreshTokenEncrypted,
-      expires_at: rotated.expiresAt.toISOString(),
-      scope: rotated.scope,
-      updated_at: new Date().toISOString(),
-    }).eq('user_id', userId)
-      .eq('refresh_token_encrypted', data.refresh_token_encrypted)
-      .select('user_id').single();
-    // Do not recreate a disconnected row or overwrite a concurrently replaced grant.
-    if (saveError || saved?.user_id !== userId) {
-      throw new OwnerCronTokenError('Owner WHOOP refreshed credentials could not be saved');
-    }
-    return rotated.accessToken;
-  } catch (error) {
-    if (error instanceof OwnerCronTokenError) throw error;
-    throw new OwnerCronTokenError('Owner WHOOP token operation failed');
-  }
+  return (await currentTokens(client, userId)).accessToken;
 }
 
 /**
@@ -166,8 +218,7 @@ export async function getTokens(userId: string): Promise<WhoopTokens | null> {
   } catch (decryptError) {
     // Decryption failed - tokens may be corrupted
     console.error('Failed to decrypt WHOOP tokens:', decryptError);
-    // Delete corrupted tokens
-    await deleteTokens(userId);
+    // A temporary key or storage failure must not disconnect the account.
     return null;
   }
 }
@@ -205,36 +256,19 @@ export async function deleteTokens(userId: string): Promise<void> {
  * Automatically stores the new tokens
  */
 export async function refreshAccessToken(userId: string): Promise<WhoopTokens> {
-  // Get current tokens
-  const currentTokens = await getTokens(userId);
-
-  if (!currentTokens) {
-    throw new Error('No WHOOP tokens found for user');
-  }
-
+  const client = await createServerClient();
   try {
-    // Call WHOOP API to refresh
-    const newTokens = await refreshTokenAPI(currentTokens.refreshToken);
-
-    // Store new tokens
-    await storeTokens(userId, newTokens);
-
-    return newTokens;
+    return await currentTokens(client, userId);
   } catch (error) {
-    // Refresh failed - mark connection as unhealthy
-    const supabase = await createServerClient();
-    await supabase
-      .from('whoop_sync_status')
-      .upsert({
+    if (error instanceof RenewalFailed) {
+      await client.from('whoop_sync_status').upsert({
         user_id: userId,
         status: 'error',
-        error_message: 'Token refresh failed. Please reconnect WHOOP.',
+        error_message: 'WHOOP renewal failed. Retry sync shortly.',
         updated_at: new Date().toISOString(),
-      }, {
-        onConflict: 'user_id'
-      });
-
-    throw new Error(`Failed to refresh WHOOP access token: ${error}`);
+      }, { onConflict: 'user_id' });
+    }
+    throw error;
   }
 }
 
@@ -269,7 +303,7 @@ export async function validateTokens(
   }
 
   // Token expires in less than 5 minutes - should refresh proactively
-  if (timeUntilExpiry < 5 * 60 * 1000) {
+  if (timeUntilExpiry < RENEW_BEFORE_MS) {
     return {
       valid: true,
       needsRefresh: true,
@@ -290,23 +324,7 @@ export async function validateTokens(
  * This is a convenience function for API calls
  */
 export async function getValidAccessToken(userId: string): Promise<string> {
-  const validation = await validateTokens(userId);
-
-  if (!validation.valid) {
-    throw new Error('No valid WHOOP tokens found');
-  }
-
-  if (validation.needsRefresh) {
-    const newTokens = await refreshAccessToken(userId);
-    return newTokens.accessToken;
-  }
-
-  const tokens = await getTokens(userId);
-  if (!tokens) {
-    throw new Error('Failed to retrieve WHOOP tokens');
-  }
-
-  return tokens.accessToken;
+  return (await currentTokens(await createServerClient(), userId)).accessToken;
 }
 
 /**
@@ -345,15 +363,6 @@ export async function hasValidTokens(userId: string): Promise<boolean> {
  */
 export async function initializeConnection(userId: string): Promise<boolean> {
   try {
-    // Check if tokens exist
-    const tokens = await getTokens(userId);
-
-    if (!tokens) {
-      // No tokens found - user hasn't connected WHOOP
-      return false;
-    }
-
-    // Validate token expiration
     const validation = await validateTokens(userId);
 
     if (!validation.valid) {
