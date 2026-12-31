@@ -81,11 +81,14 @@ export async function refreshAccessToken(refreshToken: string): Promise<WhoopTok
 
   const response = await fetch(`${WHOOP_API_HOSTNAME}/oauth/oauth2/token`, {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
+      scope: 'offline',
       refresh_token: refreshToken,
       client_id: WHOOP_CLIENT_ID,
       client_secret: WHOOP_CLIENT_SECRET,
@@ -93,11 +96,18 @@ export async function refreshAccessToken(refreshToken: string): Promise<WhoopTok
   });
 
   if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Token refresh failed: ${response.status} ${error}`);
+    // Provider descriptions can include credentials. Only log recognized categories.
+    const body = await response.json().catch(() => null);
+    const code = ['invalid_grant', 'invalid_request', 'invalid_client', 'invalid_scope'].includes(body?.error)
+      ? body.error : 'other';
+    console.warn('[WHOOP] Renewal rejected', response.status, code);
+    throw new Error('WHOOP renewal rejected');
   }
 
   const data: WhoopTokenResponse = await response.json();
+  if (!Number.isSafeInteger(data?.expires_in) || data.expires_in <= 0) {
+    throw new Error('Invalid WHOOP renewal lifetime');
+  }
 
   return {
     accessToken: data.access_token,

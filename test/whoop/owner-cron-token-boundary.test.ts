@@ -28,7 +28,7 @@ type Row = Record<string, any>
 type Operation = { context: string; table: string; op: string; owner?: string; rows?: Row[] }
 function fixture() {
   const state = {
-    token: { user_id: owner, access_token_encrypted: 'cipher-old-a', refresh_token_encrypted: 'cipher-old-r', expires_at: new Date(Date.parse(now) - 1).toISOString(), scope: 'read:recovery' } as Row,
+    token: { id: 'row-1', updated_at: previous, user_id: owner, access_token_encrypted: 'cipher-old-a', refresh_token_encrypted: 'cipher-old-r', expires_at: new Date(Date.parse(now) - 1).toISOString(), scope: 'read:recovery' } as Row,
     status: { user_id: owner, last_sync_at: previous, status: 'idle', error_message: null, records_synced: { recovery: 9 }, created_at: previous, updated_at: previous } as Row | null,
     connected: [other, owner, owner], lookup: 'ok', saveError: false, saveThrow: false,
     saveGate: undefined as Promise<void> | undefined,
@@ -67,16 +67,25 @@ function fixture() {
             const chain = {
               eq(column: string, value: string) { filters[column] = value; return chain },
               select(columns: string) {
+                const matches = () => Object.entries(filters).every(([k, v]) => state.token[k] === v)
+                expect(filters.user_id).toBe(owner)
+                expect(Object.keys(filters).sort()).toEqual(['expires_at','id','updated_at','user_id'])
+                if (columns === 'user_id,updated_at,refresh_token_encrypted') {
+                  return { async maybeSingle() {
+                    if (!matches()) return { data: null, error: null }
+                    state.operations.push({context,table,op:'claim',owner})
+                    state.token = {...state.token,...value}
+                    return {data:{...state.token},error:null}
+                  } }
+                }
                 expect(columns).toBe('user_id')
                 return { async single() {
-                  expect(filters.user_id).toBe(owner)
-                  expect(Object.keys(filters).sort()).toEqual(['refresh_token_encrypted','user_id'])
                   state.operations.push({ context,table,op:'update',owner:filters.user_id,rows:[structuredClone(value)] })
                   state.saveStarted()
                   if (state.saveGate) await state.saveGate
                   if (state.saveThrow) throw Error('sensitive-synthetic-error')
                   if (state.saveError) return { data:null,error:{message:'synthetic persistence failure'} }
-                  if (state.token.user_id !== filters.user_id || state.token.refresh_token_encrypted !== filters.refresh_token_encrypted) return {data:null,error:{code:'PGRST116'}}
+                  if (!matches()) return {data:null,error:{code:'PGRST116'}}
                   state.token = {...state.token,...value}
                   return {data:{user_id:owner},error:null}
                 } }
@@ -260,7 +269,7 @@ describe('real owner GET → sync → token boundary (synthetic DB/crypto/provid
     state.saveGate=new Promise<void>(resolve=>{release=resolve})
     const saveStarted=new Promise<void>(resolve=>{started=resolve});state.saveStarted=started
     const pending=GET(request());await saveStarted
-    state.token=mode==='disconnect'?{}:{...state.token,refresh_token_encrypted:'cipher-concurrent-grant'}
+    state.token=mode==='disconnect'?{}:{...state.token,updated_at:'2026-10-20T11:28:57.000Z',refresh_token_encrypted:'cipher-concurrent-grant'}
     const concurrent=structuredClone(state.token)
     release();expect((await (await pending).json()).results.failed).toBe(1)
     expect(state.token).toEqual(concurrent);expect(api.refreshAccessToken).toHaveBeenCalledTimes(1)
@@ -284,7 +293,7 @@ describe('real owner GET → sync → token boundary (synthetic DB/crypto/provid
     expect(response.status).toBe(503)
     expect(body.success).toBe(false)
     expect(body.results).toMatchObject({ total: 1, successful: 0, failed: 1 })
-    expect(state.token).toEqual(before)
+    expect(state.token).toEqual({ ...before, updated_at: state.operations.some(op => op.op === 'claim') ? now : before.updated_at })
     expect(state.operations.some(op => op.op === 'delete')).toBe(false)
     expect(state.domains).toHaveLength(0); dataFns.forEach(fn => expect(fn).not.toHaveBeenCalled())
     expect(state.status).toMatchObject({ status: 'error', last_sync_at: previous, records_synced: { recovery: 9 } })
@@ -319,8 +328,9 @@ describe('real owner GET → sync → token boundary (synthetic DB/crypto/provid
     const { state, cookie } = fixture(); state.connected = [owner]
     vi.mocked(createServerClient).mockResolvedValue(cookie as never)
     const body = await (await POST(request('POST'))).json()
-    expect(body.results).toMatchObject({ total:1,successful:0,failed:1 }) // Legacy expired-access rejection unchanged.
-    expect(api.refreshAccessToken).not.toHaveBeenCalled()
+    expect(body.results).toMatchObject({ total:1,successful:1,failed:0 })
+    expect(api.refreshAccessToken).toHaveBeenCalledOnce()
+    expect(state.operations.filter(op => op.op === 'claim' || op.op === 'update').map(op => op.context)).toEqual(['cookie','cookie'])
     expect(state.operations.filter(op => op.table === 'whoop_tokens' && op.op === 'lookup')).toEqual([{ context:'cookie',table:'whoop_tokens',op:'lookup',owner }])
   })
   it('leaves authenticated user sync cookie-scoped and unauthorized requests rejected', async () => {

@@ -21,6 +21,10 @@ SociusFit compares the frozen intent, receipt and immutable revisions locally.
 The proposed private journal exposes outcome and timing through a scoped replay
 reader. Live enrollment requires a separately approved schema and owner binding.
 
+The WHOOP token service coordinates renewal across scheduled sync, webhooks
+and authenticated requests using the existing token row. See
+[ADR-0067](../decisions/ADR-0067-whoop-renewal.md).
+
 ADR-0047 gives WHOOP two ingestion paths into the existing canonical tables.
 Daily and manual sync reconcile an overlapping, paginated range. A signed
 owner-only webhook reads the exact changed sleep or recovery from WHOOP.
@@ -114,8 +118,8 @@ correction use the existing chat capture and receipt paths.
 
 ADR-0041 adds the separately approved owner-only cron GET: the existing bearer
 secret is checked before privileged work; only an existing fixed-owner connection
-can reach incremental sync. GET is no-store, POST authorization and the daily 10:30 UTC
-schedule remain unchanged. ADR-0047 extends the provider window while retaining
+can reach incremental sync. GET is no-store. POST retains its authorization checks.
+`vercel.json` schedules hourly reconciliation. ADR-0047 extends the provider window while retaining
 health/date mappings and the manual sync entry point. Code release and actual scheduled retention
 have distinct acceptance gates; neither follows merely from synthetic tests.
 

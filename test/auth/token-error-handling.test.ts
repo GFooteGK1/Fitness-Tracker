@@ -46,7 +46,7 @@ describe('WHOOP Token Error Handling', () => {
     // Create a mock that supports the full Supabase chaining pattern:
     // supabase.from(...).select(...).eq(...).single()
     const mockSingle = vi.fn().mockResolvedValue({ data: null, error: null });
-    const mockEq = vi.fn().mockReturnValue({ single: mockSingle });
+    const mockEq = vi.fn().mockImplementation(() => mockSupabase);
     const mockDeleteEq = vi.fn().mockResolvedValue({ data: null, error: null });
 
     // For upsert chain: supabase.from(...).upsert(...)
@@ -57,6 +57,10 @@ describe('WHOOP Token Error Handling', () => {
       select: vi.fn().mockImplementation(() => mockSupabase),
       eq: mockEq,
       single: mockSingle,
+      maybeSingle: vi.fn(async () => {
+        const { data } = await mockSingle();
+        return { data: { ...data, updated_at: new Date().toISOString() }, error: null };
+      }),
       upsert: mockUpsert,
       delete: vi.fn().mockReturnValue({ eq: mockDeleteEq }),
       update: vi.fn().mockImplementation(() => mockSupabase)
@@ -82,6 +86,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-401';
       const expiredTokenData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old_access',
         refresh_token_encrypted: 'encrypted_invalid_refresh',
         expires_at: new Date(Date.now() - 3600000).toISOString(),
@@ -98,7 +103,7 @@ describe('WHOOP Token Error Handling', () => {
         expect.objectContaining({
           user_id: userId,
           status: 'error',
-          error_message: 'Token refresh failed. Please reconnect WHOOP.'
+          error_message: 'WHOOP renewal failed. Retry sync shortly.'
         }),
         expect.objectContaining({ onConflict: 'user_id' })
       );
@@ -108,6 +113,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-403';
       const expiredTokenData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old_access',
         refresh_token_encrypted: 'encrypted_revoked_refresh',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -141,6 +147,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-unhealthy';
       const tokenData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_access',
         refresh_token_encrypted: 'encrypted_refresh',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -155,7 +162,7 @@ describe('WHOOP Token Error Handling', () => {
 
       expect(mockSupabase.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
-          error_message: 'Token refresh failed. Please reconnect WHOOP.'
+          error_message: 'WHOOP renewal failed. Retry sync shortly.'
         }),
         expect.any(Object)
       );
@@ -167,6 +174,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-decrypt-fail';
       const corruptedTokenData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'corrupted_data_invalid_format',
         refresh_token_encrypted: 'corrupted_data_invalid_format',
         expires_at: new Date().toISOString(),
@@ -207,7 +215,7 @@ describe('WHOOP Token Error Handling', () => {
       );
     });
 
-    it('should delete corrupted tokens after decryption failure', async () => {
+    it('preserves stored credentials after decryption failure', async () => {
       const userId = 'test-user-delete-corrupted';
       mockSupabase.single.mockResolvedValue({
         data: {
@@ -225,7 +233,7 @@ describe('WHOOP Token Error Handling', () => {
 
       await tokenService.getTokens(userId);
 
-      expect(mockSupabase.delete).toHaveBeenCalled();
+      expect(mockSupabase.delete).not.toHaveBeenCalled();
       expect(mockSupabase.from).toHaveBeenCalledWith('whoop_tokens');
     });
 
@@ -321,6 +329,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-network-timeout';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -342,6 +351,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-dns-fail';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -359,6 +369,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-connection-refused';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -376,6 +387,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-proactive-fail';
       const expiringSoon = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_valid',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
@@ -400,6 +412,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-init-fail';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_expired',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 3600000).toISOString(),
@@ -424,6 +437,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-no-response';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -441,6 +455,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-ssl-error';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_old',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 1000).toISOString(),
@@ -460,6 +475,7 @@ describe('WHOOP Token Error Handling', () => {
       const userId = 'test-user-get-valid-fail';
       const expiredData = {
         user_id: userId,
+        id: 'row-1', updated_at: '2025-01-01T00:00:00Z',
         access_token_encrypted: 'encrypted_expired',
         refresh_token_encrypted: 'encrypted_valid',
         expires_at: new Date(Date.now() - 1000).toISOString(),
