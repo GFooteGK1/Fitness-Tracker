@@ -60,7 +60,7 @@ type QueryResult = { data: unknown; error: unknown; count?: number | null }
 interface ReadQuery extends PromiseLike<QueryResult> {
   eq(key: string, value: unknown): ReadQuery
   lte(key: string, value: unknown): ReadQuery
-  order(key: string, options: { ascending: boolean }): ReadQuery
+  order(key: string, options: { ascending: boolean; nullsFirst?: boolean }): ReadQuery
   limit(n: number): ReadQuery
 }
 const unavailable = (): ContextSource => ({ status: 'unavailable', rows: [], count: null })
@@ -108,11 +108,11 @@ export function readRecoverySources(db: SupabaseClient, owner: string) {
     readRows(db, owner, 'whoop_tokens', 'user_id,id').then(value => ['connection', value] as const),
     readRows(db, owner, 'whoop_sync_status', 'user_id,status,last_sync_at,next_sync_at,records_synced,error_message,created_at,updated_at').then(value => ['sync', value] as const),
     readRows(db, owner, 'whoop_recovery', `id,user_id,cycle_id,date,recovery_score,resting_heart_rate,hrv_rmssd_milli,created_at,${providerTimingFields},provider_sleep_id`,
-      query => query.order('date', { ascending: false }).order('id', { ascending: false }), 1, true).then(value => ['recovery', value] as const),
+      query => query.order('date', { ascending: false }).order('provider_created_at', { ascending: false, nullsFirst: false }).order('id', { ascending: false }), 1, true).then(value => ['recovery', value] as const),
     readRows(db, owner, 'whoop_sleep', `id,user_id,sleep_id,date,sleep_performance_percentage,sleep_efficiency_percentage,total_sleep_duration_ms,is_nap,created_at,${providerTimingFields},provider_cycle_id`,
-      query => query.eq('is_nap', false).order('date', { ascending: false }).order('id', { ascending: false }), 1, true).then(value => ['sleep', value] as const),
+      query => query.eq('is_nap', false).order('date', { ascending: false }).order('provider_interval_end', { ascending: false, nullsFirst: false }).order('id', { ascending: false }), 1, true).then(value => ['sleep', value] as const),
     readRows(db, owner, 'whoop_cycles', `id,user_id,cycle_id,date,strain,created_at,${providerTimingFields}`,
-      query => query.order('date', { ascending: false }).order('id', { ascending: false }), 1, true).then(value => ['strain', value] as const),
+      query => query.order('date', { ascending: false }).order('provider_interval_start', { ascending: false, nullsFirst: false }).order('id', { ascending: false }), 1, true).then(value => ['strain', value] as const),
   ])
 }
 
@@ -347,7 +347,7 @@ async function readCoachingContextData(client: SupabaseClient, params: URLSearch
   if (!performedWork || !performedWork.coverage.complete) gaps.push('performed_work_incomplete_or_unavailable')
   if (proposals.status === 'unavailable' || proposals.status === 'truncated') gaps.push(`proposals_${proposals.status}`)
   if (proposals.items.length) gaps.push('proposal_acceptance_eligibility_not_evaluated')
-  const recovery = projectContextRecovery(sources, readStartedAt, localDate)
+  const recovery = projectContextRecovery(sources, readStartedAt, localDate, tzOffset)
   for (const [key, metric] of Object.entries(recovery.metrics)) if (!metric.usableAsCurrent) gaps.push(`whoop_${key}_${metric.status}`)
   for (const [key, metric] of Object.entries(recovery.metrics)) if (['partial', 'invalid', 'future'].includes(metric.providerTiming.status)) gaps.push(`whoop_${key}_provider_timing_${metric.providerTiming.status}`)
   if (recovery.localDayAlignment === 'unverified') gaps.push('whoop_local_day_alignment_unverified')

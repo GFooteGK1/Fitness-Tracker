@@ -45,11 +45,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v26.html',
   'ui://socius/today-v27.html',
   'ui://socius/today-v28.html',
+  'ui://socius/today-v29.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT caches by URI. v29 compares intake and burn over matching WHOOP cycles.
-  uri: 'ui://socius/today-v29.html',
+  // ChatGPT caches by URI. v30 displays the verified local recovery day.
+  uri: 'ui://socius/today-v30.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const

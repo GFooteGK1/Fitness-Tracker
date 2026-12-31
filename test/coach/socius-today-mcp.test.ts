@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { handleCoachingMcp } from '../../app/lib/coach/coaching-mcp-http'
 import type { CoachingBearerDependencies, CoachingOAuthConfig } from '../../app/lib/auth/coaching-oauth'
 import { contextClient, contextRows, type ContextRows } from '../fixtures/coaching-context'
+import { scoredRows } from '../fixtures/whoop-context'
 import { workSnapshot } from '../fixtures/coach-performed-work'
 import { reviewedRollingWeek } from '../fixtures/reviewed-rolling-week'
 
@@ -20,7 +21,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v29.html'
+const resourceUri = 'ui://socius/today-v30.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -35,6 +36,7 @@ const legacyResourceUris = [
   'ui://socius/today-v26.html',
   'ui://socius/today-v27.html',
   'ui://socius/today-v28.html',
+  'ui://socius/today-v29.html',
 ]
 const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 const activityUri = 'ui://socius/activity-v3.html'
@@ -531,7 +533,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
 
   it('refreshes only saved WHOOP metrics with owner-scoped reads and private output', async () => {
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
-    const { client, traces, writes } = await connect(owner)
+    const { client, traces, writes } = await connect(owner, scoredRows)
     try {
       for (const args of [{ whoopOnly: true }, { tzOffset: 360, whoopOnly: false },
         { tzOffset: 360, whoopOnly: true, sessionDraftOnly: true }]) {
@@ -543,7 +545,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       const result = await client.callTool(today({ tzOffset: 360, whoopOnly: true }))
       expect(result.isError).not.toBe(true)
       expect(result._meta?.today).toEqual({ date: localDate, recovery: expect.objectContaining({
-        recoveryScore: 71, sleepPerformance: 82, strainScore: 3,
+        status: 'fresh', currentForLocalDate: localDate, recoveryScore: 71, sleepPerformance: 82, strainScore: 3,
       }) })
       expect(result.content).toEqual([{ type: 'text', text: 'SociusFit Today opened.' }])
       expect(result.structuredContent).toBeUndefined()

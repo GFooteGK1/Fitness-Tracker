@@ -657,6 +657,15 @@ describe('SociusFit dashboard', () => {
       .toEqual({ tzOffset: expect.any(Number) })
   })
 
+  it('shows the current wake day in progress and preserves the UTC label in details', async () => {
+    const { element, setRecovery } = mountWidget(initialRecommendation, todayClock())
+    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
+    setRecovery({ status: 'fresh', storedDate: '2026-11-19', currentForLocalDate: '2026-11-20' })
+    element('whoop-refresh').click()
+    await vi.waitFor(() => expect(element('progress-recovery').textContent).toBe('79% · Current · 2026-11-20'))
+    expect(element('recovery-dates').querySelector('time')?.dateTime).toBe('2026-11-19')
+  })
+
   it('refreshes saved training and WHOOP data on same-day foreground and coalesces overlapping events', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 10, 20, 14))

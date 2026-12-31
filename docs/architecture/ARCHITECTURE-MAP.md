@@ -70,12 +70,11 @@ merged normally as de0b171. Its production deployment/runtime proof is tracked
 separately. Other owners retain legacy mapper behavior; external recovery stays
 conservative. Original SQL/scope artifacts are in `docs/proposals/recovery-timing-owner/`.
 
-The local retained-timing read slice exposes those nullable provider facts through
-the same owner-authorized external context reader, with bounded provenance and
-partial/invalid/future diagnostics. Legacy measurement labels, current-use and
-local-day claims remain conservative; provider links stay explicitly unjoined.
-See `docs/plans/retained-provider-timing-context-read-2026-10-20.md`. Publication
-and live-runtime qualification are separate from local verification.
+The owner-authorized reader exposes bounded provider facts and timing gaps.
+[ADR-0068](../decisions/ADR-0068-whoop-local-day.md) dates scored sleep and
+linked recovery by the local wake day. Strain uses the matching open cycle's
+update. Today and draft preparation share the coaching context projection.
+Legacy dates and sync times alone cannot establish current scores.
 
 The private ChatGPT Today view uses the existing owner OAuth guard. ADR-0048
 adds an explicit check-in save behind the MCP writes flag. `coach_daily_checkins`
