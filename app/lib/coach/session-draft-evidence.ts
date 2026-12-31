@@ -1,4 +1,5 @@
-import { formatUTCAsLocalDateWithOffset, localDateToUTCStart } from '../timezone-utils'
+import { readOwnedMealTotals } from '../owned-nutrition-read'
+import { formatUTCAsLocalDateWithOffset, localDateToUTCNextStart, localDateToUTCStart } from '../timezone-utils'
 import { CoachingContextError, contextObject } from './coaching-context'
 import { createOwnedSessionDraftContextReader, type AuthorizeContextRequest, type ContextToolPolicy } from './coaching-context-tool'
 import { COACHING_REFERENCE_MAX_DOMAINS, readCoachingReference, type COACHING_REFERENCE_DOMAINS } from './external-coaching-reference'
@@ -64,7 +65,24 @@ function workoutMovement(record: WorkRecord) {
   }
 }
 
-function projectHistory(work: Work) {
+function confirmedObservation(state: string) {
+  return state === 'athlete_confirmed' || state === 'corrected'
+}
+
+function draftSessionEffort(record: Extract<WorkRecord, { sessionEffort: unknown }>, today: WorkoutToday) {
+  const effort = record.sessionEffort
+  const source = today.workoutEvidence
+  // A later explicit workout correction supersedes the original completion feedback.
+  if (effort.sourcePath !== 'completionRequest.feedback.sessionRpe' || !source?.revision
+    || source.workoutId !== record.workoutId || source.revision !== record.revision
+    || today.lastWorkout.date !== record.date || source.rpeReviewState !== 'corrected') return effort
+  const value = source.sessionRpe
+  return { ...effort, sourcePath: 'rpe', value, recordedValue: value,
+    status: value === null ? 'unknown' as const : 'recorded' as const,
+    origin: source.rpeOrigin, reviewState: source.rpeReviewState }
+}
+
+function projectHistory(work: Work, today: WorkoutToday) {
   type Workout = {
     id: string; date: string; revision: number | null; sessionEffort: Extract<WorkRecord, { sessionEffort: unknown }>['sessionEffort'] | null;
     movements: ReturnType<typeof workoutMovement>[];
@@ -89,8 +107,9 @@ function projectHistory(work: Work) {
       dropped++
       continue
     }
-    if ('sessionEffort' in record && record.sessionEffort.value !== null && !entry.sessionEffort) {
-      entry.sessionEffort = record.sessionEffort
+    if ('sessionEffort' in record && !entry.sessionEffort) {
+      const effort = draftSessionEffort(record, today)
+      if (effort.value !== null) entry.sessionEffort = effort
     }
     entry.movements.push(workoutMovement(record))
     byId.set(record.workoutId, entry)
@@ -112,6 +131,54 @@ function projectHistory(work: Work) {
       ...(workoutWithoutUsableDetails ? ['draft_workout_details_unavailable'] : [])])].sort(),
   }
   return { workouts, weeks, historyCoverage }
+}
+
+function postSessionFor(work: Work, history: ReturnType<typeof projectHistory>, today: WorkoutToday) {
+  const { lastWorkout, workoutEvidence: source } = today
+  const date = lastWorkout.date
+  if (!source?.revision || !date || date >= work.window.endsOn
+    || date < shiftCalendarDate(work.window.endsOn, -2) || history.workouts.at(-1)?.date !== date
+    || lastWorkout.timing === 'same_day_order_unknown') return null
+
+  const workout = history.workouts.find(item => item.id === source.workoutId)
+  if (!workout || workout.date !== date || workout.revision !== source.revision) return null
+  const confirmedWork = workout.movements.some(movement => movement.role === 'working'
+    && confirmedObservation(movement.reviewState))
+  const record = work.records.find(item => item.workoutId === workout.id && 'sessionEffort' in item)
+  if (!record || !('sessionEffort' in record) || record.revision !== source.revision || record.date !== date) return null
+  const effort = draftSessionEffort(record, today)
+  const reviewedCompletion = effort.sourcePath === 'completionRequest.feedback.sessionRpe'
+  const sessionRpe = effort.value
+  if (effort.status === 'invalid'
+    || (source.sessionRpe !== sessionRpe && !(reviewedCompletion && source.sessionRpe === null))) return null
+
+  const observation = { workoutId: workout.id, revision: source.revision, sessionRpe }
+  if (sessionRpe === null) {
+    if (!confirmedWork || lastWorkout.status !== 'available' || !history.historyCoverage.complete) return null
+    return { ...observation,
+      question: `On a scale of 1 to 10, how hard was your ${date} session overall?`,
+      guidance: 'Use the answer with today’s check-in to decide whether to follow the planned dose or propose an adjustment. Leave unanswered effort unknown.',
+    }
+  }
+
+  if (!reviewedCompletion && !confirmedObservation(effort.reviewState) && !confirmedObservation(source.rpeReviewState)) {
+    // Older confirmed workouts can lack separate field provenance for an existing rating.
+    if (!confirmedWork || effort.origin !== 'legacy_unknown' || source.rpeOrigin !== 'legacy_unknown') return null
+    return { ...observation, question: null,
+      guidance: `Session RPE ${sessionRpe}/10 is recorded without separate effort confirmation. Do not change the planned dose or infer readiness from it. Use today’s check-in.`,
+    }
+  }
+
+  // Effort changes what the coach should examine. It never prescribes a load change.
+  const focus = sessionRpe >= 8
+    ? 'Check fatigue and recovery against today’s check-in before considering a lighter dose.'
+    : 'Check whether today’s check-in supports the usual planned dose. Do not increase load from effort alone.'
+  const correction = effort.reviewState === 'corrected' || source.rpeReviewState === 'corrected'
+    ? `The corrected effort (session RPE ${sessionRpe}/10) supersedes the earlier value.`
+    : `Use session RPE ${sessionRpe}/10. A corrected effort supersedes the earlier value.`
+  return { ...observation, question: null,
+    guidance: `${correction} ${focus} Explain any change from the previous recommendation. Preserve the accepted plan.`,
+  }
 }
 
 function playbookFor(context: Context, goals: ReturnType<typeof currentGoals>) {
@@ -149,9 +216,22 @@ function dayScheduleFor(date: string, programming: Context['acceptedProgramming'
   return window && date >= window.startsOn && date <= window.endsOn ? 'scheduled_rest' as const : 'unscheduled' as const
 }
 
+function draftRecovery(metric: Context['recoveryMetric']) {
+  const { status, storedDate, sourceDateBasis, dateMeaning, usableAsCurrent } = metric
+  const record: unknown = metric.record
+  const score = contextObject(record) ? record.recovery_score : null
+  return {
+    status, storedDate, sourceDateBasis, dateMeaning, usableAsCurrent, advisoryOnly: true as const,
+    athleteCoverage: metric.source.athleteCoverage,
+    recoveryScore: ['stale', 'sync_ineligible', 'timing_unverified'].includes(status)
+      && typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 100 ? score : null,
+  }
+}
+
 function buildEvidence(context: Context, assessment: Extract<Context['dailyCheckIn'], { status: 'saved' }>,
   work: Work, history: ReturnType<typeof projectHistory>, goals: ReturnType<typeof currentGoals>,
-  playbook: NonNullable<ReturnType<typeof playbookFor>>, today: WorkoutToday, planId: string | null) {
+  playbook: NonNullable<ReturnType<typeof playbookFor>>, today: WorkoutToday, planId: string | null,
+  meals: Awaited<ReturnType<typeof readOwnedMealTotals>> | null) {
   const acceptedSessions = context.acceptedProgramming?.todaySessions.map(({ id, status, prescription }) => ({ id, status, prescription }))
     .sort((left, right) => String(left.id).localeCompare(String(right.id))) ?? []
   const alreadyTrainedToday = today.lastWorkout.date === context.localDate || acceptedSessions.some(session => session.status === 'completed')
@@ -161,9 +241,16 @@ function buildEvidence(context: Context, assessment: Extract<Context['dailyCheck
   return {
     date: context.localDate, window: work.window, goals, ...history, playbook,
     checkIn: assessment.checkIn, checkInScale: assessment.scale,
+    whoopRecovery: draftRecovery(context.recoveryMetric),
+    ...(meals ? { nutrition: {
+      date: context.localDate, status: meals.status, mealCount: meals.count, intakeCoverage: 'unknown' as const,
+      loggedTotals: meals.status === 'available' || meals.status === 'partial' ? meals.totals : null,
+    } } : {}),
     requirements: currentRequirements(context.requirements), alreadyTrainedToday,
     todayWorkStatus: alreadyTrainedToday ? 'recorded' as const : today.lastWorkout.status === 'unavailable' ? 'unknown' as const : 'no_records' as const,
     daySchedule, hasPlannedSession: daySchedule === 'planned',
+    postSession: daySchedule === 'planned' && !alreadyTrainedToday && !restDay
+      ? postSessionFor(work, history, today) : null,
     acceptedSession: { planId, sessions: acceptedSessions, ...(restDay ? { restDay } : {}) },
   }
 }
@@ -173,7 +260,8 @@ export type DraftEvidenceResult = { status: 'ready'; evidence: SessionDraftEvide
   | { status: 'needs_input' | 'review_required' | 'unavailable'; message: string }
 
 /** Use the existing authenticated reader and current plan safety boundary. Reads only. */
-export function createSessionDraftEvidenceReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy) {
+export function createSessionDraftEvidenceReader(authorize: AuthorizeContextRequest, policy: ContextToolPolicy,
+  { nutritionEnabled = false }: { nutritionEnabled?: boolean } = {}) {
   return async (tzOffset: number): Promise<DraftEvidenceResult> => {
     const authorized = await authorize()
     const bound = async () => authorized
@@ -186,7 +274,15 @@ export function createSessionDraftEvidenceReader(authorize: AuthorizeContextRequ
     }
     const plan: unknown = context.acceptedProgramming?.plan
     const planId = contextObject(plan) ? plan.id : null
-    const today = await createWorkoutTodayReader(bound, policy)(context)
+    const [today, meals] = await Promise.all([
+      createWorkoutTodayReader(bound, policy)(context),
+      nutritionEnabled ? readOwnedMealTotals(authorized.db, authorized.principal.subject, {
+        startUtc: localDateToUTCStart(context.localDate, tzOffset),
+        endUtcExclusive: localDateToUTCNextStart(context.localDate, tzOffset),
+        // The offset bounds select one local day. The helper's zone only affects its unused loggedDays count.
+        timezone: 'UTC',
+      }) : null,
+    ])
     const safety = today.safety
     if (formatUTCAsLocalDateWithOffset(new Date().toISOString(), tzOffset) !== context.localDate) {
       throw new CoachingContextError(409, 'The local date changed. Save the current check-in before drafting.')
@@ -218,9 +314,9 @@ export function createSessionDraftEvidenceReader(authorize: AuthorizeContextRequ
       || work.window.startsOn !== shiftCalendarDate(context.localDate, 1 - historyDays)) {
       return unavailable('The four-week training history could not be verified. Try again.')
     }
-    const history = projectHistory(work)
+    const history = projectHistory(work, today)
     if (!history.workouts.length) return needsInput('Can you use SociusFit to log your completed sessions from the past four weeks before trying again?')
     return { status: 'ready', checkInRevision: dailyCheckIn.revision, evidence: buildEvidence(context, dailyCheckIn, work, history, goals, playbook,
-      today, typeof planId === 'string' ? planId : null) }
+      today, typeof planId === 'string' ? planId : null, meals) }
   }
 }

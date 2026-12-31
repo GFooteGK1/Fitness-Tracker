@@ -408,9 +408,10 @@ export async function readTodayContext(client: SupabaseClient, params: URLSearch
 
 /** Today applies the response budget after projecting its draft evidence. */
 export async function readSessionDraftCoachingContext(client: SupabaseClient, params: URLSearchParams) {
-  const { localDate, readCompletedAt, dailyCheckIn, performedWork, acceptedProgramming, gaps, requirements, coachingReference } =
+  const { localDate, readCompletedAt, dailyCheckIn, performedWork, acceptedProgramming, gaps, requirements, coachingReference, recovery } =
     (await readCoachingContextData(client, params)).context
-  return { localDate, readCompletedAt, dailyCheckIn, performedWork, acceptedProgramming, gaps, requirements, coachingReference }
+  return { localDate, readCompletedAt, dailyCheckIn, performedWork, acceptedProgramming, gaps, requirements, coachingReference,
+    recoveryMetric: recovery.metrics.recovery }
 }
 
 export function projectCoachingContextRead(context: Awaited<ReturnType<typeof readCoachingContext>>) {

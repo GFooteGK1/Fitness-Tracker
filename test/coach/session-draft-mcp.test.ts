@@ -246,6 +246,115 @@ describe('Today session draft over authenticated stateless MCP', () => {
 
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
+  it('asks once about missing overall priority-session effort and carries corrected evidence across reopen', async () => {
+    const { client, openClient, rows, writes, updateDraft } = await connect()
+    const accepted = structuredClone(rows.prescribed_sessions)
+    const requirements = structuredClone(rows.coach_memories)
+    async function packet(active: Client) {
+      const result = await active.callTool(prepare())
+      expect(result.isError).not.toBe(true)
+      expect(result.structuredContent).toMatchObject({ status: 'ready', evidence: { daySchedule: 'planned' } })
+      const text = JSON.stringify(result.structuredContent)
+      expect(result.content).toEqual([{ type: 'text', text }])
+      expect(text.length).toBeLessThanOrEqual(COACHING_CONTEXT_MAX_CHARACTERS)
+      expect(text).not.toMatch(/private workout narrative|private workout attachment|sessionDraftHtml/)
+      expect(result._meta?.sessionDraft).toBeUndefined()
+      return result.structuredContent as unknown as ReadyEvidence & { evidence: {
+        postSession: { workoutId: string; revision: number; sessionRpe: number | null; question: string | null; guidance: string }
+        acceptedSession: unknown; requirements: unknown; workouts: { id: string; revision: number; sessionEffort: unknown }[]
+      } }
+    }
+    try {
+      const tool = (await client.listTools()).tools.find(item => item.name === prepareName)
+      expect(tool?.description).toContain('evidence.postSession')
+      expect(client.getInstructions()).toContain('postSession.question')
+      const missing = await packet(client)
+      expect(missing.evidence.postSession).toEqual({ workoutId: latestWorkout, revision: 1, sessionRpe: null,
+        question: expect.stringMatching(/1 to 10.*2026-10-17.*session overall\?$/), guidance: expect.stringContaining('planned dose') })
+      expect(missing.evidence.postSession.question?.match(/\?/g)).toHaveLength(1)
+      expect((await packet(client)).contextId).toBe(missing.contextId)
+
+      // The fixture already has hardest-set RPE 7. Only an explicit session rating answers the question.
+      const provenance = rows.workouts[2].capture_provenance as { fields: Record<string, unknown> }
+      rows.workouts[2] = { ...rows.workouts[2], rpe: 9, capture_revision: 2, updated_at: '2026-10-18T18:00:00.000Z',
+        capture_provenance: { ...provenance, fields: { ...provenance.fields,
+          rpe: { origin: 'athlete_reported', reviewState: 'athlete_confirmed' } } } }
+      const complete = await packet(client)
+      expect(complete.evidence.postSession).toMatchObject({ workoutId: latestWorkout, revision: 2, sessionRpe: 9, question: null })
+      expect(complete.evidence.postSession.guidance).toMatch(/fatigue|recovery/i)
+      expect(complete.contextId).not.toBe(missing.contextId)
+      rows.workouts[2] = { ...rows.workouts[2], rpe: 4, capture_revision: 3, updated_at: '2026-10-18T19:00:00.000Z',
+        capture_provenance: { ...provenance, fields: { ...provenance.fields,
+          rpe: { origin: 'athlete_reported', reviewState: 'corrected' } } } }
+      const expired = await client.callTool(show(complete.contextId, validDraft(complete.evidence.goals[0].id)))
+      expect(expired.isError).toBe(true)
+      expect(expired._meta?.sessionDraft).toBeUndefined()
+      const corrected = await packet(client)
+      expect(corrected.contextId).not.toBe(complete.contextId)
+      expect(corrected.evidence.postSession).toMatchObject({ workoutId: latestWorkout, revision: 3, sessionRpe: 4,
+        question: null, guidance: expect.stringMatching(/corrected effort.*previous recommendation/i) })
+      expect(corrected.evidence.postSession.guidance).not.toBe(complete.evidence.postSession.guidance)
+      expect(corrected.evidence.postSession.guidance).toContain('4/10')
+      expect(corrected.evidence.postSession.guidance).toContain('usual planned dose')
+      expect(corrected.evidence.workouts.filter(item => item.id === latestWorkout)).toEqual([
+        expect.objectContaining({ revision: 3, sessionEffort: expect.objectContaining({ value: 4, reviewState: 'corrected' }) }),
+      ])
+      expect(corrected.evidence.acceptedSession).toEqual(missing.evidence.acceptedSession)
+      expect(corrected.evidence.requirements).toEqual(missing.evidence.requirements)
+      const reopened = await openClient()
+      try {
+        const recovered = await packet(reopened)
+        expect(recovered.contextId).toBe(corrected.contextId)
+        expect(recovered.evidence.postSession).toEqual(corrected.evidence.postSession)
+      } finally { await reopened.close() }
+      expect(rows.prescribed_sessions).toEqual(accepted)
+      expect(rows.coach_memories).toEqual(requirements)
+      expect(writes).not.toHaveBeenCalled()
+      expect(updateDraft).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it('keeps the owner’s recorded session effort separate from older missing effort and another athlete’s workout', async () => {
+    const rows = seedRows()
+    rows.workouts[2].rpe = 6
+    const { client, writes, updateDraft } = await connect({ rows })
+    const foreignId = '10000000-0000-4000-8000-000000000029'
+    rows.workouts.push({ ...workout(foreignId, localDate), user_id: other, rpe: 10 })
+    try {
+      const result = await client.callTool(prepare())
+      expect(result.isError).not.toBe(true)
+      expect(result.structuredContent).toMatchObject({ status: 'ready', evidence: {
+        alreadyTrainedToday: false, postSession: { workoutId: latestWorkout, revision: 1, sessionRpe: 6, question: null },
+      } })
+      expect(JSON.stringify(result.content)).not.toContain(foreignId)
+      expect(writes).not.toHaveBeenCalled()
+      expect(updateDraft).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it.each(['stale', 'already trained', 'no planned session', 'unconfirmed effort'] as const)(
+    'omits the post-session question for %s evidence', async scenario => {
+      const rows = seedRows()
+      if (scenario === 'stale') rows.workouts[2] = workout(latestWorkout, '2026-10-10')
+      if (scenario === 'already trained') rows.workouts.push(workout('10000000-0000-4000-8000-000000000026', localDate))
+      if (scenario === 'no planned session') rows.prescribed_sessions = []
+      if (scenario === 'unconfirmed effort') {
+        const provenance = rows.workouts[2].capture_provenance as { fields: Record<string, unknown> }
+        rows.workouts[2] = { ...rows.workouts[2], rpe: 8, capture_provenance: { ...provenance, fields: {
+          ...provenance.fields, rpe: { origin: 'model_estimated', reviewState: 'unreviewed' },
+        } } }
+      }
+      const { client, writes, updateDraft } = await connect({ rows })
+      try {
+        const result = await client.callTool(prepare({ tzOffset, previewOnly: true }))
+        expect(result.isError).not.toBe(true)
+        expect(result.structuredContent).toMatchObject({ status: 'ready', evidence: { postSession: null } })
+        expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(result.structuredContent) }])
+        expect(writes).not.toHaveBeenCalled()
+        expect(updateDraft).not.toHaveBeenCalled()
+      } finally { await client.close() }
+    })
+
   it('mounts read-only preparation and display for the verified Today owner without enabling writes', async () => {
     const { client, writes } = await connect()
     try {
@@ -719,6 +828,123 @@ describe('Today session draft over authenticated stateless MCP', () => {
       const result = await client.callTool(show(prepared.contextId, { ...validDraft(prepared.evidence.goals[0].id), ...change }))
       expect(result.isError).toBe(true)
       expect(result._meta?.sessionDraft).toBeUndefined()
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it('keeps dated advisory recovery and partial local meal logs stable through a write-enabled preview', async () => {
+    vi.stubEnv('SOCIUS_MCP_ACTIVITY_UI_ENABLED', 'true')
+    vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
+    const rows = seedRows()
+    rows.coach_daily_checkins[0].check_in_revision = checkInRevision
+    const meal = (id: string, meal_timestamp: string, total_protein: number | null) => ({
+      id, meal_timestamp, total_protein, total_carbs: 40, total_fat: 10, total_calories: 330,
+      items: [{ name: 'private meal narrative' }],
+    })
+    rows.meals = [
+      meal('private-meal-first', '2026-10-18T06:00:00.000Z', 20),
+      meal('private-meal-incomplete', '2026-10-19T00:00:00.000Z', null),
+      meal('previous-local-day', '2026-10-18T05:59:59.999Z', 500),
+      meal('next-local-day', '2026-10-19T06:00:00.000Z', 500),
+    ]
+    const { client, traces, writes, updateDraft } = await connect({ rows, storeDrafts: true })
+    rows.meals.push({ ...meal('foreign-meal', '2026-10-18T12:00:00.000Z', 900), user_id: other })
+    const saved = structuredClone(rows)
+    try {
+      const input = { tzOffset, expectedLocalDate: localDate, expectedCheckInRevision: checkInRevision, previewOnly: true }
+      const response = await client.callTool(prepare(input))
+      expect(response.isError).not.toBe(true)
+      expect(response.structuredContent).toMatchObject({ status: 'ready', evidence: {
+        whoopRecovery: { storedDate: '2026-10-18', sourceDateBasis: 'UTC', status: 'stale', recoveryScore: 71,
+          usableAsCurrent: false, advisoryOnly: true, athleteCoverage: 'unknown',
+          dateMeaning: 'legacy_ingest_calendar_label_not_verified_measurement_day' },
+        nutrition: { date: localDate, status: 'partial', mealCount: 2, intakeCoverage: 'unknown',
+          loggedTotals: { protein: 20, carbs: 40, fat: 10, calories: 330 } },
+      } })
+      const packet = response.structuredContent as unknown as ReadyEvidence
+      const modelText = JSON.stringify(response.structuredContent)
+      expect(modelText.length).toBeLessThanOrEqual(COACHING_CONTEXT_MAX_CHARACTERS)
+      expect(response.content).toEqual([{ type: 'text', text: modelText }])
+      expect(modelText).not.toMatch(/private-meal|private meal narrative|foreign-meal|token-id-only|recovery-one|vendor-sleep|lastSyncAt|storageCreatedAt|ageMs|private workout narrative/)
+      expect(response._meta?.sessionDraft).toBeUndefined()
+      const mealReads = traces.filter(trace => trace.table === 'meals')
+      expect(mealReads.length).toBeGreaterThan(0)
+      for (const read of mealReads) expect(read.filters).toContainEqual(['user_id', owner])
+
+      vi.setSystemTime('2026-10-19T00:14:53.447Z')
+      expect((await prepareReady(client, input)).contextId).toBe(packet.contextId)
+      const draft = validDraft(packet.evidence.goals[0].id)
+      const shown = await client.callTool(show(packet.contextId, draft))
+      expect(shown.structuredContent).toMatchObject({ status: 'validated', savedToToday: false })
+      expect(shown._meta?.sessionDraft).toMatchObject({ title: draft.title })
+      expect(JSON.stringify(shown.content)).not.toContain(draft.title)
+      expect((await client.callTool(save(packet.contextId, draft))).isError).toBe(true)
+      expect(rows).toEqual(saved)
+
+      rows.meals[1].total_protein = 10
+      const corrected = await prepareReady(client, input)
+      expect(corrected.evidence).toMatchObject({ nutrition: { status: 'available', mealCount: 2,
+        loggedTotals: { protein: 30 }, intakeCoverage: 'unknown' } })
+      expect(corrected.contextId).not.toBe(packet.contextId)
+      expect((await client.callTool(show(packet.contextId, draft))).isError).toBe(true)
+      rows.meals = []
+      const empty = await prepareReady(client, input)
+      expect(empty.evidence).toMatchObject({ nutrition: { date: localDate, status: 'no_records', mealCount: 0,
+        loggedTotals: null, intakeCoverage: 'unknown' } })
+      expect(empty.contextId).not.toBe(corrected.contextId)
+      expect(writes).not.toHaveBeenCalled()
+      expect(updateDraft).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it('keeps failed meal reads distinct from an empty log and suppresses future recovery scores', async () => {
+    vi.stubEnv('SOCIUS_MCP_ACTIVITY_UI_ENABLED', 'true')
+    const rows = seedRows()
+    rows.whoop_recovery[0].date = '2026-10-20'
+    const { client, writes } = await connect({ rows, failTable: 'meals' })
+    try {
+      const prepared = await prepareReady(client)
+      expect(prepared.evidence).toMatchObject({
+        nutrition: { date: localDate, status: 'unavailable', mealCount: null, loggedTotals: null, intakeCoverage: 'unknown' },
+        whoopRecovery: { status: 'future', recoveryScore: null, usableAsCurrent: false, advisoryOnly: true },
+      })
+      expect(JSON.stringify(prepared)).not.toContain('private provider detail')
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it('omits nutrition when disabled and requires fresh evidence after plan supersession or a new check-in revision', async () => {
+    vi.stubEnv('SOCIUS_MCP_ACTIVITY_UI_ENABLED', 'false')
+    const rows = seedRows()
+    rows.coach_daily_checkins[0].check_in_revision = checkInRevision
+    const { client, writes, traces } = await connect({ rows })
+    try {
+      const original = await prepareReady(client)
+      expect(original.evidence).not.toHaveProperty('nutrition')
+      expect(traces.some(trace => trace.table === 'meals' && trace.columns.includes('total_protein'))).toBe(false)
+      expect(original.evidence).toMatchObject({ acceptedSession: { planId: 'accepted-one', sessions: [{ id: 'session-one' }] } })
+      const draft = validDraft(original.evidence.goals[0].id)
+      const previous = rows.training_plan_versions[0]
+      rows.training_plan_versions.push({ ...previous, id: 'accepted-two', version: 2,
+        created_at: '2026-10-18T18:00:00.000Z', accepted_at: '2026-10-18T18:00:00.000Z' })
+      previous.status = 'superseded'
+      rows.training_programs[0].active_plan_version_id = 'accepted-two'
+      rows.prescribed_sessions.push({ ...rows.prescribed_sessions[0], id: 'session-two', plan_version_id: 'accepted-two',
+        prescription: { format: 'legacy', title: 'Replacement session', exactSavedLoad: 12 } })
+      const superseded = await client.callTool(show(original.contextId, draft))
+      expect(superseded.isError).toBe(true)
+      expect(superseded._meta?.sessionDraft).toBeUndefined()
+      const current = await prepareReady(client)
+      expect(current.contextId).not.toBe(original.contextId)
+      expect(current.evidence).toMatchObject({ acceptedSession: { planId: 'accepted-two', sessions: [
+        { id: 'session-two', prescription: { title: 'Replacement session' } },
+      ] } })
+      expect(JSON.stringify(current.evidence)).not.toContain('Saved easy session')
+      rows.coach_daily_checkins[0].check_in_revision = '10000000-0000-4000-8000-000000000008'
+      const changed = await client.callTool(show(current.contextId, draft))
+      expect(changed.isError).toBe(true)
+      expect(changed._meta?.sessionDraft).toBeUndefined()
+      expect((await prepareReady(client)).contextId).not.toBe(current.contextId)
       expect(writes).not.toHaveBeenCalled()
     } finally { await client.close() }
   })

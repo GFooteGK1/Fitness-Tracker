@@ -79,7 +79,7 @@ export function createCoachingContextMcpServer(authorize: AuthorizeContextReques
   const activity = activityEnabled ? createSociusActivityTool(history, writesEnabled) : null
   const nutrition = activityEnabled ? createSociusNutritionTool(authorize, policy) : null
   const trainingProgress = activityEnabled ? createSociusTrainingProgressTool(authorize, policy) : null
-  const sessionDraft = today ? createSessionDraftTools(createSessionDraftEvidenceReader(authorize, policy), saveCheckIn && createDraftStorageClient
+  const sessionDraft = today ? createSessionDraftTools(createSessionDraftEvidenceReader(authorize, policy, { nutritionEnabled: activityEnabled }), saveCheckIn && createDraftStorageClient
     ? { read: readSessionDraft,
         decision,
         async accept(date, revision) {
