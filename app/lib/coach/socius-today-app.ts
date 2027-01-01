@@ -90,10 +90,14 @@ export const sociusTodayTool = {
   },
 } as const
 
+// ChatGPT's Open plugin destination for the private SociusFit installation.
+// Dots can receive the tool result without displaying the widget inline.
+export const todayDashboardUrl = 'https://chatgpt.com/mcp-app/asdk_app_6ad54593c0d08191a17777b34a115172/' + sociusTodayTool.name
+
 export const showSociusTodayTool = {
   name: 'show_socius_today',
   title: 'Show the full SociusFit Today dashboard',
-  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. The widget loads the full private local day, training, notes, check-in and recovery. This never saves or starts a check-in.',
+  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. Include the returned clickable Open Today link in your reply even if the widget is unavailable. The widget loads training, notes, check-in and recovery for the local day. This never saves or starts a check-in.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   _meta: { ui: { resourceUri: sociusTodayResource.uri, visibility: ['model'] } },

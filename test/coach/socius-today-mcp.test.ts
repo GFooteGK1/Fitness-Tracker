@@ -161,7 +161,9 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       expect(tools.some(t => t.name === 'save_socius_daily_note')).toBe(false)
       await expect(client.callTool({ name: 'save_socius_daily_note', arguments: {} })).rejects.toThrow('Unknown tool')
       const launch = await client.callTool({ name: 'show_socius_today', arguments: {} })
-      expect(launch.content).toEqual([{ type: 'text', text: 'SociusFit Today opened.' }])
+      const dashboardUrl = 'https://chatgpt.com/mcp-app/asdk_app_6ad54593c0d08191a17777b34a115172/open_socius_today'
+      expect(launch.content).toEqual([{ type: 'text', text: '[Open Today](' + dashboardUrl + ')' }])
+      expect(launch.structuredContent).toEqual({ dashboardUrl })
       expect(launch._meta).toBeUndefined()
       expect((await client.callTool({ name: 'show_socius_today', arguments: { whoopOnly: true } })).isError).toBe(true)
       const full = await client.callTool(today({ tzOffset: 360 }))
