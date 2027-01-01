@@ -147,6 +147,25 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
   })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
+  it('opens the full Today widget from chat and lets the widget supply the local offset', async () => {
+    vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+    const { client, writes } = await connect()
+    const name = 'show_socius_today'
+    try {
+      expect((await client.listTools()).tools.find(t => t.name === name)).toMatchObject({
+        annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri, visibility: ['model'] } },
+      })
+      const launch = await client.callTool({ name, arguments: {} })
+      expect(launch.content).toEqual([{ type: 'text', text: 'SociusFit Today opened.' }])
+      expect(launch._meta).toBeUndefined()
+      expect((await client.callTool({ name, arguments: { whoopOnly: true } })).isError).toBe(true)
+      const full = await client.callTool(today({ tzOffset: 360 }))
+      expect(full._meta?.today).toMatchObject({ date: '2026-10-18', sessions: expect.any(Array),
+        recovery: expect.any(Object), checkIn: { status: 'missing' } })
+      expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
   it.each([undefined, other])('hides Today from a valid connection unless the verified subject matches %s', async pilot => {
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', pilot)
     vi.stubEnv('SOCIUS_MCP_ACTIVITY_UI_ENABLED', 'true')

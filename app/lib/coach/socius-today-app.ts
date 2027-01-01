@@ -89,6 +89,15 @@ export const sociusTodayTool = {
   },
 } as const
 
+export const showSociusTodayTool = {
+  name: 'show_socius_today',
+  title: 'Show the full SociusFit Today dashboard',
+  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. The widget loads the full private local day, training, check-in and recovery. This never saves or starts a check-in.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  _meta: { ui: { resourceUri: sociusTodayResource.uri, visibility: ['model'] } },
+} as const
+
 export const startSociusMorningCheckInTool = {
   name: 'start_socius_morning_check_in',
   title: 'Start morning check-in',

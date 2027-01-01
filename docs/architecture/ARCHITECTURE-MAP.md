@@ -1,5 +1,11 @@
 # SociusFit Architecture Map
 
+[ADR-0069](../decisions/ADR-0069-direct-weigh-in-and-today.md) lets the
+model launch the complete Today widget with show_socius_today.
+The global entry and local refresh remain app-only. Under the existing
+Nutrition write gate, save_socius_weigh_in creates one owner measurement
+per request UUID. Corrections and targets still require card confirmation.
+
 [ADR-0065](../decisions/ADR-0065-chat-training-weeks.md) proposes a weekly
 calendar for athlete-approved chat drafts. The MCP server verifies the owner.
 Postgres pins one revision per week. Today reads the effective dates and keeps
