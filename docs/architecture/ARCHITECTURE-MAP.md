@@ -1,6 +1,7 @@
 # SociusFit Architecture Map
 
-The model can launch the complete Today widget with show_socius_today.
+[ADR-0069](../decisions/ADR-0069-direct-weigh-in-and-today.md) lets the
+model launch the complete Today widget with show_socius_today.
 The global entry and local refresh remain app-only. Under the existing
 Nutrition write gate, save_socius_weigh_in creates one owner measurement
 per request UUID. Corrections and targets still require card confirmation.

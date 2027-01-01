@@ -1,4 +1,4 @@
-# ADR-0068 · New weigh-ins and Today from chat
+# ADR-0069 · New weigh-ins and Today from chat
 
 January 1, 2027 · Fitness-Tracker-8no
 
