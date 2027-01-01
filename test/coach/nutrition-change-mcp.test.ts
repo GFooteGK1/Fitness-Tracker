@@ -20,6 +20,7 @@ const config: CoachingOAuthConfig = {
 }
 const previewName = 'preview_socius_nutrition_change'
 const confirmName = 'confirm_socius_nutrition_change'
+const weighInName = 'save_socius_weigh_in'
 const resourceUri = 'ui://socius/nutrition-change-v2.html'
 const readEvidence = process.env.SOCIUS_NUTRITION_EVIDENCE
 const mobileEvidence = process.env.SOCIUS_NUTRITION_MOBILE_SCREENSHOT
@@ -33,7 +34,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('verifies reviewed Nutrition writes at the real MCP transport with isolated PostgreSQL rows', async () => {
+it('verifies reviewed Nutrition writes and direct weigh-ins at the MCP transport with isolated PostgreSQL rows', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-11T01:00:00Z'))
   vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
@@ -159,7 +160,11 @@ it('verifies reviewed Nutrition writes at the real MCP transport with isolated P
     }
     expect(available).toBe(true)
     expect(descriptors.find(tool => tool.name === confirmName)?._meta?.ui).toEqual({ visibility: ['app'] })
-    for (const name of [previewName, confirmName]) {
+    expect(descriptors.find(tool => tool.name === weighInName)).toMatchObject({
+      annotations: { readOnlyHint: false, idempotentHint: true },
+      _meta: { ui: { visibility: ['model'] } },
+    })
+    for (const name of [previewName, confirmName, weighInName]) {
       expect(descriptors.find(tool => tool.name === name)?._meta?.securitySchemes).toEqual([{ type: 'oauth2', scopes: ['email'] }])
     }
     const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args })
@@ -279,15 +284,76 @@ it('verifies reviewed Nutrition writes at the real MCP transport with isolated P
     expect((await db.query('SELECT weight_kg FROM body_composition_measurements WHERE id=$1', [foreignId])).rows).toEqual([{ weight_kg: '95.000' }])
 
     const foreign = await connect(other)
-    expect((await foreign.client.listTools()).tools.some(tool => tool.name === previewName)).toBe(false)
+    expect((await foreign.client.listTools()).tools.some(tool => [previewName, weighInName].includes(tool.name))).toBe(false)
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', other)
     expect((await foreign.client.callTool({ name: confirmName, arguments: { proposal: weighIn } })).isError).toBe(true)
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
     vi.setSystemTime(new Date('2026-12-11T01:16:00Z'))
     expect((await commit(token(target))).structuredContent).toEqual({ status: 'expired' })
     expect((await commit(weightOnly)).structuredContent).toMatchObject({ status: 'saved', entry: { id, weightKg: 82 } })
+
+    // Direct entry creates one measured record. It cannot apply a correction or a target edit.
+    const direct = {
+      requestId: '40000000-0000-4000-8000-000000000001',
+      measuredOn: '2026-12-10', timezone: 'America/Chicago', weight: { value: 200, unit: 'lb' },
+    }
+    const save = (changes: Record<string, unknown> = {}) => call(weighInName, { ...direct, ...changes })
+    const beforeDirect = writes
+    await expect(foreign.client.callTool({ name: weighInName, arguments: direct })).rejects.toThrow('Unknown tool')
+    session.user = other
+    await expect(save()).rejects.toThrow()
+    session.user = owner
+    // The UTC clock already says Dec 11 but it is still Dec 10 in Chicago.
+    for (const invalid of [
+      { measuredOn: '2026-12-11' }, { measuredOn: 'today' }, { measuredOn: '2026-02-29' },
+      { timezone: 'not/a-zone' }, { timezone: undefined }, { requestId: 'invalid' },
+      { weight: { value: 200 } }, { weight: { value: '200', unit: 'lb' } },
+      { weight: { value: 19, unit: 'kg' } }, { weight: { value: 501, unit: 'kg' } },
+      { bodyFatPercent: 100 }, { bodyFatPercent: 0 }, { owner: other },
+      targetArgs, { id, action: 'correct_weigh_in' }, { proposal: weighIn },
+    ]) {
+      expect((await save(invalid)).isError, JSON.stringify(invalid)).toBe(true)
+    }
+    expect(writes).toBe(beforeDirect)
+
+    failAfterWrite = true
+    expect((await save()).structuredContent).toMatchObject({ status: 'unconfirmed' })
+    expect(writes).toBe(beforeDirect + 1)
+    vi.setSystemTime(new Date('2026-12-11T06:01:00Z'))
+    const replay = await save()
+    expect(replay.structuredContent).toMatchObject({ status: 'saved', entry: {
+      measuredOn: '2026-12-10', weightKg: 90.718, weightUnit: 'lb', timezone: 'America/Chicago', bodyFatPercent: null,
+    } })
+    for (const conflict of [
+      { weight: { value: 90.718, unit: 'kg' } }, { measuredOn: '2026-12-11' },
+      { timezone: 'America/New_York' }, { bodyFatPercent: 15 },
+    ]) {
+      expect((await save(conflict)).structuredContent).toMatchObject({ status: 'conflict' })
+    }
+    expect(writes).toBe(beforeDirect + 1)
+    expect((await measureRows()).rows.filter(row => row.nutrition_revision === direct.requestId)).toEqual([
+      expect.objectContaining({ user_id: owner, day: direct.measuredOn, weight_kg: '90.718',
+        body_fat_percent: null, measured_timezone: direct.timezone, weight_input_unit: 'lb' }),
+    ])
+    expect((await save({ requestId: '40000000-0000-4000-8000-000000000002',
+      weight: { value: 80, unit: 'kg' }, bodyFatPercent: 17.5 })).structuredContent)
+      .toMatchObject({ status: 'saved', entry: { weightKg: 80, weightUnit: 'kg', bodyFatPercent: 17.5 } })
+    expect(writes).toBe(beforeDirect + 2)
+    // Even if the current value matches, a corrected revision can no longer prove the original request.
+    await db.query('UPDATE body_composition_measurements SET weight_kg=weight_kg WHERE user_id=$1 AND nutrition_revision=$2',
+      [owner, direct.requestId])
+    expect((await save()).structuredContent).toMatchObject({ status: 'conflict' })
+    for (const key of ['SOCIUS_MCP_WRITES_ENABLED', 'SOCIUS_MCP_ACTIVITY_UI_ENABLED', 'SOCIUS_MCP_NUTRITION_PROPOSAL_KEY']) {
+      const original = process.env[key]
+      vi.stubEnv(key, undefined)
+      expect((await client.listTools()).tools.some(tool => tool.name === weighInName)).toBe(false)
+      await expect(save()).rejects.toThrow('Unknown tool')
+      vi.stubEnv(key, original)
+    }
     vi.stubEnv('SOCIUS_MCP_NUTRITION_WRITES_ENABLED', undefined)
     expect((await client.listTools()).tools.some(tool => tool.name === previewName)).toBe(false)
+    expect((await client.listTools()).tools.some(tool => tool.name === weighInName)).toBe(false)
+    await expect(save()).rejects.toThrow('Unknown tool')
     await expect(commit(weighIn)).rejects.toThrow('Unknown tool')
     record({ available, previewNoWrite, targets: [targets.target_protein, targets.target_carbs, targets.target_fat,
       targets.target_calories, targets.tolerance_pct], localDate: measurement.day,

@@ -22,7 +22,7 @@ const weight = object({ value: number, unit: { type: 'string', enum: ['lb', 'kg'
 export const previewSociusNutritionChangeTool = {
   name: 'preview_socius_nutrition_change',
   title: 'Review a Nutrition change',
-  description: 'For an athlete request to edit existing daily macro targets, log an actual manual weigh-in, or correct a specific saved weigh-in. Ask about ambiguous units, date, time zone, or entry identity before calling. Never use for advice, hypothetical changes, or another person’s data. Pass only requested edits. Do not set calories directly. Show the review card and ask the athlete to use Confirm and save. This tool does not save anything.',
+  description: 'Review edits to existing macro targets or a specific weigh-in, or preview a new entry on request. For a clear new measurement use save_socius_weigh_in directly. Ask about ambiguous units, date, time zone or identity. Never use for advice, hypothetical changes or another person’s data. Do not set calories directly. Show the review card and ask the athlete to use Confirm and save. This tool does not save anything.',
   inputSchema: object({
     action: { type: 'string', enum: ['edit_targets', 'add_weigh_in', 'correct_weigh_in'] },
     patch: object(Object.fromEntries(editableTargetFields.map(field => [field, number])), []),
@@ -31,6 +31,16 @@ export const previewSociusNutritionChangeTool = {
   }, ['action']),
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   _meta: { ui: { resourceUri: nutritionWriteResource.uri, visibility: ['model'] } },
+}
+
+export const saveSociusWeighInTool = {
+  name: 'save_socius_weigh_in',
+  title: 'Log a new weigh-in',
+  description: 'Save a new first-person measured weight directly, including a clear reply to a weigh-in prompt. Never use for goals, hypotheticals, other people, corrections or previews. Ask about missing units, date or time zone. Use the exact local measurement date, IANA timezone and a stable UUID per report. Retry only with identical arguments. Report success only for status saved.',
+  inputSchema: object({ requestId: uuid, measuredOn: { type: 'string', format: 'date' }, timezone, weight, bodyFatPercent: bodyFat },
+    ['requestId', 'measuredOn', 'timezone', 'weight']),
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  _meta: { ui: { visibility: ['model'] } },
 }
 
 export const confirmSociusNutritionChangeTool = {
@@ -70,6 +80,12 @@ function only(value: Record<string, unknown>, keys: readonly string[]) {
   return Object.keys(value).every(key => keys.includes(key))
 }
 
+function measuredWeight(item: unknown) {
+  if (!contextObject(item) || !only(item, ['value', 'unit']) || typeof item.value !== 'number' || !Number.isFinite(item.value)
+    || (item.unit !== 'kg' && item.unit !== 'lb')) invalid('Specify a measured weight with an explicit lb or kg unit.')
+  return { kg: item.unit === 'lb' ? item.value * lbInKg : item.value, unit: item.unit, display: item.value + ' ' + item.unit } as const
+}
+
 export function createNutritionChangeTools(authorize: AuthorizeContextRequest, policy: ContextToolPolicy, signingKey: string) {
   async function authorizeOwner() {
     const { principal, db } = await authorize()
@@ -93,6 +109,25 @@ export function createNutritionChangeTools(authorize: AuthorizeContextRequest, p
   }
 
   return {
+    saveWeighIn: { async call(input: unknown) {
+      const { db, owner } = await authorizeOwner()
+      if (!contextObject(input) || !only(input, ['requestId', 'measuredOn', 'timezone', 'weight', 'bodyFatPercent'])
+        || typeof input.requestId !== 'string' || !measurementUuid.test(input.requestId)
+        || typeof input.timezone !== 'string') invalid('Supply a new weigh-in with its local date, time zone and request UUID.')
+      const id = input.requestId.toLowerCase()
+      const today = localToday(input.timezone)
+      const measured = measuredWeight(input.weight)
+      const values = measurementValues({ measuredOn: input.measuredOn, weightKg: measured.kg, bodyFatPercent: input.bodyFatPercent ?? null })
+      if (!today || !values || values.measured_on > today) invalid('Supply a valid measurement and a nonfuture local date.')
+      const fields = { ...values, measured_timezone: input.timezone, weight_input_unit: measured.unit }
+      try {
+        const saved = await saveOwnedMeasurement(db, owner, id, fields, null, id)
+        if (saved.status === 'created' || saved.status === 'saved') return result({ status: 'saved', entry: saved.entry })
+        return result({ status: 'conflict' })
+      } catch {
+        return result({ status: 'unconfirmed' })
+      }
+    } },
     preview: { async call(input: unknown) {
       const { db, owner } = await authorizeOwner()
       if (!contextObject(input)) invalid('Supply a Nutrition action and the proposed values.')
@@ -143,12 +178,10 @@ export function createNutritionChangeTools(authorize: AuthorizeContextRequest, p
       let weightUnit = current?.weightUnit ?? null
       let enteredWeight: string | null = null
       if (Object.hasOwn(changes, 'weight')) {
-        const item = changes.weight
-        if (!contextObject(item) || !only(item, ['value', 'unit']) || typeof item.value !== 'number' || !Number.isFinite(item.value)
-          || (item.unit !== 'kg' && item.unit !== 'lb')) invalid('Specify a measured weight with an explicit lb or kg unit.')
-        weightKg = item.unit === 'lb' ? item.value * lbInKg : item.value
+        const item = measuredWeight(changes.weight)
+        weightKg = item.kg
         weightUnit = item.unit
-        enteredWeight = item.value + ' ' + item.unit
+        enteredWeight = item.display
       }
       const bodyFatPercent = Object.hasOwn(changes, 'bodyFatPercent') ? changes.bodyFatPercent : current?.bodyFatPercent ?? null
       const values = measurementValues({ measuredOn, weightKg, bodyFatPercent })
