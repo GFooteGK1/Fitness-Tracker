@@ -87,14 +87,16 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
   checkInEnabled?: boolean
   lastWorkoutDate?: string
   nutritionTargets?: MacroTotals
-  saveOutcome?: 'lost' | 'rejected'
+  mealStatus?: 'partial' | 'unavailable'
+  unknownCount?: boolean
+  nutritionDate?: string
+  nutritionEnabled?: boolean
   supportsDraft?: boolean
   supportsRecordsLink?: boolean
   draftSavingEnabled?: boolean
   savedDraft?: typeof recoveryDraft
   sessionDecision?: string
   sessionSaveKind?: string
-  draftResponse?: 'reject' | 'error_result' | 'uncertain'
   hostContext?: Record<string, unknown>
   sessionEffort?: ReturnType<typeof projectTodayRecovery>['sessionEffort']
   workoutRecoveryKey?: string
@@ -131,13 +133,14 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
   let draftHeld = false
   let workoutRecoveryKey = options.workoutRecoveryKey
   let todayRecovery: Partial<ReturnType<typeof projectTodayRecovery>> = { ...recovery, sessionEffort: options.sessionEffort }
+  let holdNextNutrition = false
+  let releaseNutrition: (() => void) | undefined
   let holdNextToday = false
   let respondToHeldToday: (() => void) | undefined
   vi.spyOn(host, 'postMessage').mockImplementation((request: HostRequest) => {
     requests.push(request)
     if (request.id === undefined) return
     let result: unknown
-    let error: { code: number; message: string } | undefined
     if (request.method === 'ui/initialize') {
       result = {
         hostContext: options.hostContext,
@@ -146,17 +149,8 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
           ...(options.supportsRecordsLink ? { openLinks: {} } : {}),
         },
       }
-    } else if (request.method === 'ui/message') {
-      if (options.draftResponse === 'reject') error = { code: -32000, message: 'Message sending denied' }
-      else if (options.draftResponse === 'error_result') result = { isError: true }
-      else result = options.draftResponse === 'uncertain' ? null : {}
-    } else if (request.params?.name === 'save_socius_today_check_in') {
-      const args = request.params.arguments as { date: string; checkIn: CheckIn }
-      if (options.saveOutcome !== 'rejected') {
-        savedCheckIns.set(args.date, args.checkIn)
-        savedDraft = undefined
-      }
-      result = options.saveOutcome ? { isError: true } : { _meta: { savedCheckIn: { ...args, revision: checkInRevision } } }
+    } else if (request.method === 'ui/message' || request.params?.name === 'save_socius_today_check_in') {
+      throw new Error('Dashboard must never start a conversation or save an entry')
     } else if (request.params?.name === 'open_socius_today') {
       const checkIn = savedCheckIns.get(todayDate)
       const draft = savedDraft?.date === todayDate ? savedDraft : undefined
@@ -190,7 +184,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
           },
           sessionDraftSavingEnabled: options.draftSavingEnabled,
           activityEnabled: true,
-          nutritionEnabled: true,
+          nutritionEnabled: options.nutritionEnabled ?? true,
           checkInEnabled: options.checkInEnabled ?? true,
         } }
       }
@@ -212,17 +206,21 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
       result = { _meta: { progress: { timezone, ...progress } } }
     } else if (request.params?.name === 'read_socius_nutrition') {
       result = { _meta: { nutrition: {
-        date: todayDate, readAt: todayDate === date ? readAt : `${todayDate}T11:40:00.000Z`, timezone: 'UTC', mealCount,
-        mealStatus: mealCount ? 'available' : 'no_records', targetStatus: options.nutritionTargets ? 'available' : 'not_configured',
+        date: options.nutritionDate ?? todayDate, readAt: todayDate === date ? readAt : `${todayDate}T11:40:00.000Z`, timezone: 'UTC',
+        mealCount: options.unknownCount ? null : mealCount,
+        mealStatus: options.mealStatus ?? (mealCount ? 'available' : 'no_records'), targetStatus: options.nutritionTargets ? 'available' : 'not_configured',
         totals: { protein: mealCount * 30, carbs: 0, fat: 0, calories: mealCount * 120 },
         ...(options.nutritionTargets ? { targets: options.nutritionTargets } : {}),
         ...(weekToDate ? { weekToDate } : {}),
       } } }
     }
     const respond = () => child.dispatchEvent(new MessageEvent('message', {
-      source: host, data: { jsonrpc: '2.0', id: request.id, ...(error ? { error } : { result }) },
+      source: host, data: { jsonrpc: '2.0', id: request.id, result },
     }))
-    if (holdNextToday && request.params?.name === 'open_socius_today') {
+    if (holdNextNutrition && request.params?.name === 'read_socius_nutrition') {
+      holdNextNutrition = false
+      releaseNutrition = respond
+    } else if (holdNextToday && request.params?.name === 'open_socius_today') {
       holdNextToday = false
       respondToHeldToday = respond
     } else respond()
@@ -251,6 +249,8 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
     holdDraft: () => { draftHeld = true },
     setRecovery: (values: Partial<ReturnType<typeof projectTodayRecovery>>) => { todayRecovery = { ...recovery, ...values } },
     setWorkoutRecoveryKey: (key: string | undefined) => { workoutRecoveryKey = key },
+    holdNextNutrition: () => { holdNextNutrition = true },
+    releaseHeldNutrition: () => releaseNutrition?.(),
     holdNextToday: () => { holdNextToday = true },
     releaseHeldToday: () => { respondToHeldToday?.() },
     setSchedule: (value: typeof schedule) => { schedule = value },
@@ -329,7 +329,7 @@ describe('SociusFit dashboard', () => {
     expect(element('daily-note-list').querySelector('img')).toBeNull()
   })
 
-  it('leads with the accepted session, opens the morning check-in and keeps the saved details collapsed', async () => {
+  it('leads with the accepted session and keeps the saved details collapsed without entry controls', async () => {
     const { element, widget, requests } = mountWidget()
     await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
     const cards = Array.from(element('today-content').querySelectorAll(':scope > .socius-card'))
@@ -337,13 +337,14 @@ describe('SociusFit dashboard', () => {
     expect(element('current-week').hidden).toBe(true)
     expect(element('schedule-title').textContent).toBe('Aerobic session')
     expect(element('schedule-program').textContent).toBe('Training block')
-    expect(element('schedule-next').textContent).toMatch(/chat/)
-    expect(element('check-in-form').querySelectorAll('select[required]')).toHaveLength(5)
-    expect(widget.body.innerHTML).not.toMatch(/getUserMedia|SpeechRecognition/)
-    expect(requests.filter(request => request.method === 'tools/call').map(request => request.params?.name)).toEqual(['open_socius_today'])
+    expect(element('schedule-next').textContent).toMatch(/Planned work/)
+    expect(widget.querySelector('form, select, textarea, input:not([type=date]), [contenteditable]')).toBeNull()
+    expect(widget.body.innerHTML).not.toMatch(/getUserMedia|SpeechRecognition|ui\/message|save_socius_today_check_in/)
+    expect(requests.filter(request => request.method === 'tools/call').map(request => request.params?.name))
+      .toEqual(['open_socius_today', 'read_socius_nutrition'])
     expect(element('recovery-percent').textContent).toBe('79%')
-    expect((element('check-in-panel') as HTMLDetailsElement).open).toBe(true)
-    expect((element('check-in-stress') as HTMLSelectElement).value).toBe('')
+    expect(element('check-in-panel').hidden).toBe(true)
+    expect(element('check-in-status').textContent).toBe('No check-in saved today.')
     expect(element('training-session').hidden).toBe(true)
     const acceptedPlan = element('accepted-plan-details') as HTMLDetailsElement
     expect(acceptedPlan.open).toBe(false)
@@ -376,113 +377,87 @@ describe('SociusFit dashboard', () => {
     expect(workout.open).toBe(false)
   })
 
-  function choose(element: (id: string) => HTMLElement, answers: Partial<CheckIn>) {
-    for (const [name, value] of Object.entries(answers)) {
-      const select = element('check-in-' + name) as HTMLSelectElement
-      select.value = String(value)
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-    }
-  }
-
-  it('preserves unfinished input, verifies a save, and allows a correction without sending chat', async () => {
-    const { element, requests } = mountWidget(initialRecommendation, todayClock(), {
-      supportsDraft: true, draftSavingEnabled: true,
-    })
-    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
-    const submit = element('check-in-submit') as HTMLButtonElement
-    choose(element, { stress: 5 })
-    expect(submit.disabled).toBe(true)
-    element('today-refresh').click()
-    await vi.waitFor(() => expect(element('today-refresh-status').textContent).toBe('Today refreshed.'))
-    expect((element('check-in-stress') as HTMLSelectElement).selectedOptions[0].textContent).toBe('5 · Very low')
-    choose(element, { sleep: 5, soreness: 1, fatigue: 2, motivation: 5 })
-    expect((element('check-in-motivation') as HTMLSelectElement).selectedOptions[0].textContent).toBe('5 · Very high')
-    submit.click()
-    submit.click()
-    await vi.waitFor(() => expect(element('check-in-status').textContent).toBe('Check-in saved for today.'))
-    const panel = element('check-in-panel') as HTMLDetailsElement
-    expect(panel.open).toBe(false)
-    expect(submit.disabled).toBe(true)
-    panel.open = true
-    choose(element, { fatigue: 4 })
-    submit.click()
-    await vi.waitFor(() => expect(panel.open).toBe(false))
-    const saves = requests.filter(request => request.params?.name === 'save_socius_today_check_in')
-    expect(saves).toHaveLength(2)
-    expect(saves[1].params?.arguments).toEqual({ date, tzOffset: new Date().getTimezoneOffset(),
-      checkIn: { stress: 5, sleep: 5, soreness: 1, fatigue: 4, motivation: 5 } })
-    expect(requests.some(request => request.method === 'ui/message')).toBe(false)
-  })
-
-  it.each(['lost', 'rejected'] as const)('reconciles a %s receipt before any draft handoff', async saveOutcome => {
-    const { element, requests, holdNextToday, releaseHeldToday } = mountWidget(initialRecommendation, todayClock(), {
-      supportsDraft: true, draftSavingEnabled: true, saveOutcome,
-    })
-    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
-    choose(element, usualCheckIn)
-    holdNextToday()
-    element('check-in-draft').click()
-    await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Checking'))
-    const messages = () => requests.filter(request => request.method === 'ui/message')
-    expect(messages()).toHaveLength(0)
-    releaseHeldToday()
-    if (saveOutcome === 'lost') {
-      await vi.waitFor(() => expect(messages()).toHaveLength(1))
-      expect(JSON.stringify(messages()[0])).toContain('expectedCheckInRevision ' + checkInRevision)
-      expect(JSON.stringify(messages()[0])).toContain('expectedLocalDate ' + date)
-    } else {
-      await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Could not confirm'))
-      expect(messages()).toHaveLength(0)
-      expect((element('check-in-stress') as HTMLSelectElement).value).toBe('3')
-    }
-    expect(requests.filter(request => request.params?.name === 'save_socius_today_check_in')).toHaveLength(1)
-  })
-
-  it('keeps a check-in available under a hold and suppresses a delayed draft request', async () => {
-    const { element, requests, holdDraft } = mountWidget(initialRecommendation, todayClock(), {
-      supportsDraft: true, draftSavingEnabled: true,
-    })
-    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
-    choose(element, usualCheckIn)
-    holdDraft()
-    element('check-in-draft').click()
-    await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Check-in saved'))
-    expect(element('check-in-draft').hidden).toBe(true)
-    expect(requests.some(request => request.method === 'ui/message')).toBe(false)
-  })
-
-  it('keeps a confirmed check-in when the draft handoff is rejected', async () => {
-    const { element, requests } = mountWidget(initialRecommendation, todayClock(), {
-      supportsDraft: true, draftSavingEnabled: true, draftResponse: 'reject',
-    })
-    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
-    choose(element, usualCheckIn)
-    element('check-in-draft').click()
-    await vi.waitFor(() => expect(element('check-in-status').textContent).toContain('Check-in saved for today. Check chat'))
-    expect(requests.filter(request => request.method === 'ui/message')).toHaveLength(1)
-    expect(element('training-session').hidden).toBe(true)
-  })
-
-  it('announces saved answers only after a fresh read and never writes on refresh', async () => {
-    const { element, requests, setSavedCheckIn, holdNextToday, releaseHeldToday, setDraft } =
-      mountWidget(initialRecommendation, todayClock(), { draftSavingEnabled: true })
-    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
-    const status = element('check-in-status')
-    expect(status.getAttribute('role')).toBe('status')
-    expect(status.textContent).toBe('No check-in saved today.')
+  it('reflects chat saves and corrections without sending messages or writes, even on a writable host', async () => {
+    const { element, widget, requests, setSavedCheckIn, setMealCount, setDraft, holdDraft } =
+      mountWidget(initialRecommendation, todayClock(), { supportsDraft: true, draftSavingEnabled: true })
+    await vi.waitFor(() => expect(element('food-status').textContent).toBe('No meals logged today.'))
+    expect(element('food-totals').hidden).toBe(true)
     setSavedCheckIn(usualCheckIn)
+    setMealCount(2)
     setDraft(recoveryDraft)
-    holdNextToday()
     element('today-refresh').click()
-    expect(status.textContent).toBe('No check-in saved today.')
-    releaseHeldToday()
-    await vi.waitFor(() => expect(status.textContent).toBe('Check-in saved for today.'))
-    expect((element('check-in-stress') as HTMLSelectElement).value).toBe('3')
-    expect((element('training-session') as HTMLDetailsElement).open).toBe(false)
-    expect(element('saved-session-phases').textContent).toContain('Bike20 minutesEffort Easy · Rest None')
-    expect(element('schedule-title').textContent).toBe('Aerobic session')
-    expect(requests.filter(request => request.method === 'tools/call').map(request => request.params?.name))
-      .toEqual(['open_socius_today', 'open_socius_today'])
+    await vi.waitFor(() => expect(element('food-energy').textContent).toBe('240 kcal'))
+    expect(element('food-count').textContent).toBe('2')
+    expect(element('food-protein').textContent).toBe('60 g')
+    expect(element('food-totals').hidden).toBe(false)
+    expect(element('check-in-panel').hidden).toBe(false)
+    expect(element('check-in-scale').textContent).toBe('1 (worst) to 5 (best)')
+    expect(element('check-in-answers').querySelectorAll('progress')).toHaveLength(5)
+    expect(element('saved-session-title').textContent).toBe(recoveryDraft.title)
+    element('check-in-panel').querySelector('summary')!.click()
+    setSavedCheckIn({ ...usualCheckIn, stress: 5 })
+    holdDraft()
+    element('today-refresh').click()
+    await vi.waitFor(() => expect(element('check-in-answers').textContent).toContain('Stress · 5/5'))
+    expect((element('check-in-panel') as HTMLDetailsElement).open).toBe(true)
+    expect(element('training-session').hidden).toBe(true)
+    for (const id of [...retiredControls, 'check-in-form', 'nutrition-log-meal', 'check-in-draft']) {
+      expect(widget.getElementById(id)).toBeNull()
+    }
+    expect(requests.filter(r => r.method === 'ui/message')).toEqual([])
+    expect(new Set(requests.filter(r => r.method === 'tools/call').map(r => r.params?.name)))
+      .toEqual(new Set(['open_socius_today', 'read_socius_nutrition']))
+  })
+
+  it.each([{ mealStatus: 'unavailable' as const }, { nutritionDate: '2026-11-19' }])(
+    'keeps unavailable or wrong-day food separate from an empty log (%o)', async options => {
+      const { element } = mountWidget(initialRecommendation, todayClock(), options)
+      await vi.waitFor(() => expect(element('food-status').textContent).toBe('Food totals unavailable.'))
+      expect(element('food-totals').hidden).toBe(true)
+      expect(element('today-content').hidden).toBe(false)
+    })
+
+  it('prevents a delayed food response from replacing a newer refresh', async () => {
+    const { setMealCount, element, holdNextNutrition, releaseHeldNutrition, requests } = mountWidget()
+    holdNextNutrition()
+    setMealCount(1)
+    await vi.waitFor(() => expect(requests.some(r => r.params?.name === 'read_socius_nutrition')).toBe(true))
+    setMealCount(2)
+    element('today-refresh').click()
+    await vi.waitFor(() => expect(element('food-count').textContent).toBe('2'))
+    releaseHeldNutrition()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(element('food-count').textContent).toBe('2')
+    expect(element('nutrition-meal-count').textContent).toBe('2 saved meals')
+  })
+
+  it('refreshes food across midnight while History is open', async () => {
+    const { widget, element, setTodayDate, setMealCount } = mountWidget()
+    await vi.waitFor(() => expect(element('food-status').textContent).toBe('No meals logged today.'))
+    element('show-activity').click()
+    setTodayDate('2026-11-21')
+    setMealCount(1)
+    vi.setSystemTime(new Date(2026, 10, 21, 8))
+    widget.defaultView!.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(element('food-count').textContent).toBe('1'))
+    element('show-today').click()
+    expect(element('food-totals').hidden).toBe(false)
+    expect(element('food-status').textContent).toBe('')
+  })
+
+  it.each([false, true])('marks partial meal totals as incomplete with unknown count %s', async unknownCount => {
+    const { element, setMealCount } = mountWidget(initialRecommendation, todayClock(), { mealStatus: 'partial', unknownCount })
+    setMealCount(1)
+    await vi.waitFor(() => expect(element('food-status').textContent).toContain('Partial totals'))
+    expect(element('food-energy').textContent).toBe('120 kcal')
+    expect(element('food-count').textContent).toBe(unknownCount ? 'Unknown' : '1')
+  })
+
+  it('does not read nutrition without the host capability', async () => {
+    const { element, requests } = mountWidget(initialRecommendation, todayClock(), { nutritionEnabled: false })
+    await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
+    expect(element('food-snapshot').hidden).toBe(true)
+    expect(requests.some(r => r.params?.name === 'read_socius_nutrition')).toBe(false)
   })
 
   it.each([
@@ -531,7 +506,8 @@ describe('SociusFit dashboard', () => {
     list.children[4].querySelector('summary')!.click()
     expect(list.querySelectorAll('details[open]')).toHaveLength(1)
     expect(list.querySelector('details[open]')?.textContent).toContain('155 lb')
-    expect(requests.filter(r => r.method === 'tools/call' || r.method === 'ui/message')).toHaveLength(1)
+    expect(requests.filter(r => r.method === 'tools/call' || r.method === 'ui/message').map(r => r.params?.name))
+      .toEqual(['open_socius_today', 'read_socius_nutrition'])
     element('today-refresh').click()
     await vi.waitFor(() => expect(element('today-refresh-status').textContent).toBe('Today refreshed.'))
     expect(list.querySelector('details[open]')?.textContent).toContain('155 lb')
@@ -583,7 +559,7 @@ describe('SociusFit dashboard', () => {
     setSchedule({ status: 'completed' })
     element('today-refresh').click()
     await vi.waitFor(() => expect(element('schedule-title').textContent).toBe('Completed · workout linked'))
-    expect(element('schedule-next').textContent).toContain('monthly training review')
+    expect(element('schedule-next').hidden).toBe(true)
     expect(element('training-session').hidden).toBe(true)
   })
 
@@ -592,7 +568,7 @@ describe('SociusFit dashboard', () => {
       savedRelativeCheckIn: relativeCheckIn, checkInEnabled: false, oldServer: true,
     })
     await vi.waitFor(() => expect(element('check-in-panel').hidden).toBe(false))
-    expect(element('check-in-form').hidden).toBe(true)
+    expect(element('check-in-answers').querySelector('progress')).toBeNull()
     expect(element('check-in-scale').textContent).toBe('Compared with usual')
     expect(element('check-in-answers').textContent).toContain('Sleep · Worse than usual')
   })
@@ -620,7 +596,7 @@ describe('SociusFit dashboard', () => {
     await vi.waitFor(() => expect(element('today-content').hidden).toBe(false))
   })
 
-  it.each([['pending', 'Tell chat to accept'], ['accepted', 'Report your actual work']])(
+  it.each([['pending', 'Awaiting acceptance'], ['accepted', 'Accepted session']])(
     'shows the %s daily decision and next action', async (sessionDecision, copy) => {
       const { element } = mountWidget(initialRecommendation, todayClock(), {
         savedCheckIn: usualCheckIn, savedDraft: recoveryDraft, draftSavingEnabled: true, sessionDecision,
@@ -658,8 +634,8 @@ describe('SociusFit dashboard', () => {
 
     await vi.waitFor(() => expect(element('today-date').getAttribute('datetime')).toBe('2026-11-21'))
     expect(element('today-content').hidden).toBe(false)
-    expect((element('check-in-panel') as HTMLDetailsElement).open).toBe(true)
-    expect((element('check-in-stress') as HTMLSelectElement).value).toBe('')
+    expect(element('check-in-panel').hidden).toBe(true)
+    expect((element('check-in-panel') as HTMLDetailsElement).open).toBe(false)
     expect(element('check-in-status').textContent).toBe('No check-in saved today.')
     expect(element('check-in-answers').textContent).toBe('')
     expect(workout.open).toBe(false)
@@ -714,7 +690,7 @@ describe('SociusFit dashboard', () => {
     expect(Array.from(element('recovery-dates').querySelectorAll('time')).map(time => time.dateTime)).toEqual([
       '2026-11-20T12:30:00Z', '2026-11-19T13:30:00Z', '2026-11-20T13:30:00Z', '2026-11-20T14:00:00Z',
     ])
-    expect((element('check-in-sleep') as HTMLSelectElement).value).toBe('3')
+    expect(element('check-in-answers').textContent).toContain('Sleep · 3/5')
     expect(workout.open).toBe(true)
     expect(todayCalls().at(-1)?.params?.arguments).toEqual({ tzOffset: expect.any(Number) })
   })
@@ -896,9 +872,7 @@ describe('SociusFit dashboard', () => {
     expect(workoutDate.max).toBe(date)
     expect(workoutDate.value).toBe('2026-11-18')
     expect(element('activity-workouts').textContent).toContain('Front squat · 3 sets')
-    expect(widget.querySelector('[data-correct="workouts"]')).toBeNull()
-    widget.querySelector<HTMLButtonElement>('[data-correct="meals"] button')!.click()
-    expect(widget.querySelector('[data-correct="meals"] [role="status"]')?.textContent).toContain('meal from 2026-11-18')
+    expect(widget.querySelector('[data-correct]')).toBeNull()
 
     workoutDate.value = '2026-11-07'
     workoutDate.dispatchEvent(new Event('change', { bubbles: true }))
@@ -936,7 +910,7 @@ describe('SociusFit dashboard', () => {
     const proteinProgress = () => widget.querySelector<HTMLProgressElement>('#nutrition-week-progress [aria-label="Protein week-to-date progress"]')
 
     await vi.waitFor(() => expect(element('show-nutrition').hidden).toBe(false))
-    expect(nutritionCalls()).toHaveLength(0)
+    expect(nutritionCalls()).toHaveLength(1)
     element('show-nutrition').click()
     await vi.waitFor(() => expect(element('nutrition-refresh').hidden).toBe(false))
     expect(nutritionCalls()).toHaveLength(1)
@@ -967,6 +941,7 @@ describe('SociusFit dashboard', () => {
     expect(element('nutrition-progress').textContent).toContain('60 g / 120 g')
     expect(nutritionCalls()).toHaveLength(2)
 
+    vi.setSystemTime(new Date(2026, 10, 23, 8))
     setTodayDate('2026-11-23')
     setMealCount(0)
     setNutritionWeek({

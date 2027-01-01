@@ -21,7 +21,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v31.html'
+const resourceUri = 'ui://socius/today-v32.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -38,6 +38,7 @@ const legacyResourceUris = [
   'ui://socius/today-v28.html',
   'ui://socius/today-v29.html',
   'ui://socius/today-v30.html',
+  'ui://socius/today-v31.html',
 ]
 const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 const activityUri = 'ui://socius/activity-v3.html'
@@ -321,7 +322,8 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       }])
       expect(resource.contents[0]).not.toHaveProperty('_meta.ui.permissions')
       expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="schedule-card"') })
-      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="check-in-form"') })
+      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="check-in-answers"') })
+      expect(JSON.stringify(resource.contents[0])).not.toMatch(/<form|ui\/message|save_socius_today_check_in|nutrition-log-meal/)
       expect(JSON.stringify(resource)).not.toContain(title)
       expect(JSON.stringify(resource)).not.toContain(owner)
       for (const uri of legacyResourceUris) {
@@ -658,7 +660,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       expect(initial.structuredContent).toBeUndefined()
       const cached = await client.callTool(today({ tzOffset: 360, checkIn: typical }))
       expect(cached._meta?.today).toMatchObject({ checkIn: { status: 'missing' }, assessmentGuidance: {
-        title: 'Open the updated Today view', summary: expect.stringContaining('Reopen Today'), actions: [], reasons: [],
+        title: 'Check in through chat', summary: expect.stringContaining('Alfred or ChatGPT'), actions: [], reasons: [],
       } })
       expect(traces.every(trace => trace.filters.some(([key, value]) => key === 'user_id' && value === owner))).toBe(true)
       expect(writes).not.toHaveBeenCalled()
@@ -798,11 +800,15 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
     const { client, db, writes } = await connect(owner, undefined, checkIns)
     try {
       const { tools } = await client.listTools()
-      expect(tools.find(tool => tool.name === startName)).toMatchObject({
+      const start = tools.find(tool => tool.name === startName)
+      expect(start).toMatchObject({
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         annotations: { readOnlyHint: true, destructiveHint: false },
-        _meta: { ui: { resourceUri, visibility: ['model'] } },
+        _meta: { ui: { visibility: ['model'] } },
       })
+      expect(start?._meta?.ui).not.toHaveProperty('resourceUri')
+      expect(client.getInstructions()).toContain('Ask only for missing ratings')
+      expect(client.getInstructions()).toContain('Never infer ratings')
       expect(tools.find(tool => tool.name === today({}).name)?._meta?.ui).toMatchObject({ visibility: ['app'] })
       expect(client.getInstructions()).toContain('call ' + startName + ' with no arguments')
       const result = await client.callTool({ name: startName, arguments: {} })
@@ -813,8 +819,10 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
         saved: false,
       })
       expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining('very low stress, fatigue and soreness') }])
+      expect(JSON.stringify(result.content)).not.toMatch(/form|open Today/i)
       const resource = await client.readResource({ uri: resourceUri })
-      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="check-in-form"') })
+      expect(resource.contents[0]).toMatchObject({ text: expect.stringContaining('id="check-in-answers"') })
+      expect(JSON.stringify(resource.contents[0])).not.toMatch(/<form|ui\/message|save_socius_today_check_in|nutrition-log-meal/)
       for (const args of [{ checkIn: answers }, { tzOffset: 360 }, { user_id: other }]) {
         const rejected = await client.callTool({ name: startName, arguments: args })
         expect(rejected.isError).toBe(true)
@@ -837,7 +845,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
       const { tools } = await client.listTools()
       expect(tools).toContainEqual(expect.objectContaining({
         name: saveName, annotations: expect.objectContaining({ readOnlyHint: false }),
-        _meta: expect.objectContaining({ ui: expect.objectContaining({ visibility: ['app', 'model'] }) }),
+        _meta: expect.objectContaining({ ui: expect.objectContaining({ visibility: ['model'] }) }),
       }))
       const initial = await client.callTool(today({ tzOffset: 360 }))
       expect(initial._meta).toMatchObject({ checkInEnabled: true, today: {
@@ -871,7 +879,7 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
         expect(JSON.stringify(context.structuredContent)).not.toContain(other)
         const legacyPreview = await fresh.callTool(today({ tzOffset: 360, checkIn: typical }))
         expect(legacyPreview._meta?.today).toMatchObject({ checkIn: { status: 'saved', checkIn: shadows },
-          assessmentGuidance: { title: 'Open the updated Today view', reasons: [], actions: [] } })
+          assessmentGuidance: { title: 'Check in through chat', reasons: [], actions: [] } })
         expect(checkIns.upsert).toHaveBeenCalledTimes(1)
 
         const correction = { ...answers, soreness: 2 }

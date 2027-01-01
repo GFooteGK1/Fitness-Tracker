@@ -27,7 +27,7 @@ const maxFeedbackLength = 400
 const maxFeedbackEntries = 12
 
 export const sessionDraftInstructions = ' For any request to recommend, draft, or adjust today’s training, use prepare_today_session_draft before authoring.'
-  + ' Pass the expectedLocalDate, tzOffset, and expectedCheckInRevision supplied by Today unchanged to prepare_today_session_draft. Keep the draft bound to that saved check-in.'
+  + ' When a saved check-in supplies expectedLocalDate, tzOffset, and expectedCheckInRevision, pass them unchanged to prepare_today_session_draft. Keep the draft bound to that saved check-in.'
   + ' Treat an undated request for one personalized training session as a request for today unless another date is established.'
   + ' Use the reviewed playbook and compare the four weeks of known completed work against the active goals. State evidence gaps and compare only compatible sessions.'
   + ' Select one objective and use the saved check-in to adjust the dose. Respect the athlete’s current restrictions and available equipment. Start from the accepted session when appropriate and explain any adjustment.'
@@ -41,7 +41,7 @@ export const sessionDraftInstructions = ' For any request to recommend, draft, o
   + ' Use the read-only show_today_session_draft for an explicit preview or hypothetical session. Prepare it with previewOnly: true, then label the preview as unsaved. Share only a validated draft. Factual reads and general coaching references do not authorize a draft.'
   + ' Confirm saving to Today only when save_today_session_draft returns savedToToday: true.'
 
-export const saveSessionDraftInstructions = ' When the athlete asks what to train today, requests a session for today, submits a confirmed Today check-in that requests a draft, or asks to edit today’s session, prepare in normal mode. The request authorizes saving to Today. If preparation returns a saved session and the athlete did not request a change, present that session. Use save_today_session_draft to validate, save and display a new or revised session. For an edit, start from the saved session and supply the athlete’s own relevant edit feedback without adding a reason they did not report. Use one draft tool per result. If the save is uncertain, say so and ask the athlete to check Today before retrying.'
+export const saveSessionDraftInstructions = ' When the athlete asks what to train today, requests a session for today, explicitly requests a draft with a check-in, or asks to edit today’s session, prepare in normal mode. The request authorizes saving to Today. If preparation returns a saved session and the athlete did not request a change, present that session. Use save_today_session_draft to validate, save and display a new or revised session. For an edit, start from the saved session and supply the athlete’s own relevant edit feedback without adding a reason they did not report. Use one draft tool per result. If the save is uncertain, say so and ask the athlete to check Today before retrying.'
   + ' Saving a prescription is not acceptance. Present the session, then use accept_today_session only on explicit acceptance of that exact draftRevision. On reopen use prepare_today_session_draft to recover it. For an explicitly accepted daily workout, use create_workout with todaySession and the accepted revision. Never infer a link by date. Do not duplicate a scheduled completion. Map each reported event to its zero-based index across warmUp, mainWork, supportingWork, cooldown or null for extra work. Use one event per planned exercise with set_details for multiple sets. Include only stated skips. Never turn omitted work into skips or fill actuals from a plan.'
 
 function textProperties(fields: Record<string, number>) {
@@ -381,14 +381,14 @@ export function createSessionDraftTools(readEvidence: (tzOffset: number) => Prom
           throw new CoachingContextError(400, 'Supply the verified check-in revision from Today')
         }
         const localDate = formatUTCAsLocalDateWithOffset(new Date().toISOString(), tzOffset)
-        const staleMessage = 'The saved check-in was for a different local date. Open Today to draft for the current date.'
+        const staleMessage = 'The saved check-in was for a different local date. Prepare again for the current date in chat.'
         if (expectedLocalDate !== undefined && expectedLocalDate !== localDate) throw new CoachingContextError(409, staleMessage)
         const result = await readEvidence(tzOffset)
         if (expectedLocalDate !== undefined && result.status === 'ready' && expectedLocalDate !== result.evidence.date) {
           throw new CoachingContextError(409, staleMessage)
         }
         if (expectedCheckInRevision !== undefined && result.status === 'ready' && expectedCheckInRevision !== result.checkInRevision) {
-          throw new CoachingContextError(409, 'The saved check-in changed. Open Today to use the current answers.')
+          throw new CoachingContextError(409, 'The saved check-in changed. Prepare again with the current answers in chat.')
         }
         let structuredContent: object = { ...result, workflowVersion }
         if (result.status === 'ready') {

@@ -16,7 +16,6 @@ ${chartStyles}
     #nutrition-progress, #nutrition-meal-list { list-style: none; padding: 0; margin-inline: 0; }
     #nutrition-progress .nutrition-macro-heading p { text-align: end; }
     #nutrition-daily-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; }
-    #nutrition-log-meal { min-height: 44px; width: 100%; }
     #nutrition-progress .nutrition-macro:first-child strong { font-size: 1.65rem; }
     #nutrition-meals { margin-top: .85rem; }
     #nutrition-meals-heading { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
@@ -29,7 +28,6 @@ ${chartStyles}
     }
     .nutrition-meal-summary .muted { font-weight: 400; }
     .nutrition-meal-items { padding-inline-start: 1.25rem; overflow-wrap: anywhere; }
-    #nutrition-log-feedback:empty { margin: 0; }
     #nutrition-saved-signals { margin-top: .65rem; }
     #nutrition-saved-signals .socius-card-body { gap: .9rem; }
     #nutrition-saved-signals section { min-width: 0; overflow-wrap: anywhere; }
