@@ -76,6 +76,7 @@ const trainingProgress = {
 }
 
 function mountWidget(workoutRecommendation = initialRecommendation, browserClock = todayClock(), options: {
+  dailyNotes?: { notes: string[]; more: boolean } | null
   schedule?: { status: string; programTitle?: string }
   upcomingWeek?: { title: string; effectiveFrom: string }
   currentWeek?: unknown
@@ -178,6 +179,7 @@ function mountWidget(workoutRecommendation = initialRecommendation, browserClock
         result = { _meta: {
           today: {
             date: todayDate, readAt, workoutRecommendation, sessions: workoutRecommendation.sessions,
+            dailyNotes: options.dailyNotes,
             currentWeek: options.currentWeek,
             upcomingWeek: options.upcomingWeek,
             ...(options.legacySchedule ? { sessionStatus: workoutRecommendation.sessions.length ? 'scheduled' : 'none' } : { schedule }),
@@ -317,6 +319,14 @@ describe('SociusFit dashboard', () => {
 
     updateHostContext({ safeAreaInsets: { bottom: 180 } }, widget.defaultView!)
     expect(style.getPropertyValue('--host-safe-bottom')).toBe('0px')
+  })
+
+  it('shows wellness notes as inert text independently of the check-in', async () => {
+    const note = '<img src=x> Tired today'
+    const { element } = mountWidget(initialRecommendation, undefined, { dailyNotes: { notes: [note], more: false } })
+    await vi.waitFor(() => expect(element('daily-notes').hidden).toBe(false))
+    expect(element('daily-note-list').textContent).toBe(note)
+    expect(element('daily-note-list').querySelector('img')).toBeNull()
   })
 
   it('leads with the accepted session, opens the morning check-in and keeps the saved details collapsed', async () => {

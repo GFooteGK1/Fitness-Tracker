@@ -303,6 +303,10 @@ ${nutritionStyles}
           <summary>Session details</summary>
           <ul id="sessions"></ul>
         </details>
+        <details id="daily-notes" class="recovery-timing" hidden>
+          <summary>How I feel</summary>
+          <ul id="daily-note-list" class="bullets"></ul>
+        </details>
         <details id="check-in-panel" class="recovery-timing" hidden>
           <summary>Morning check-in</summary>
           <p id="check-in-scale" class="muted"></p>
@@ -1018,6 +1022,12 @@ ${mcpHostBridgeScript}
         const training = withLegacySchedule(today);
         renderAcceptedPlan(training, features.checkInEnabled === true);
         renderCurrentWeek(today);
+        const daily = today.dailyNotes;
+        const notes = daily === null ? ['Notes unavailable. Refresh to try again.'] : (daily?.notes || []);
+        const panel = byId('daily-notes');
+        panel.hidden = notes.length === 0;
+        panel.querySelector('summary').textContent = daily?.more ? 'How I feel · latest 10 notes' : 'How I feel';
+        byId('daily-note-list').replaceChildren(...notes.map(note => element('li', note)));
         renderCheckIn(today, features);
         renderTrainingSession(training);
         const activityAvailable = features.activityEnabled === true && timezone && hasDate;

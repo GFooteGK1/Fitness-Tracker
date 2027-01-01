@@ -46,11 +46,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v27.html',
   'ui://socius/today-v28.html',
   'ui://socius/today-v29.html',
+  'ui://socius/today-v30.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT caches by URI. v30 displays the verified local recovery day.
-  uri: 'ui://socius/today-v30.html',
+  // ChatGPT caches by URI. v31 shows the owner's daily notes.
+  uri: 'ui://socius/today-v31.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -92,7 +93,7 @@ export const sociusTodayTool = {
 export const showSociusTodayTool = {
   name: 'show_socius_today',
   title: 'Show the full SociusFit Today dashboard',
-  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. The widget loads the full private local day, training, check-in and recovery. This never saves or starts a check-in.',
+  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. The widget loads the full private local day, training, notes, check-in and recovery. This never saves or starts a check-in.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   _meta: { ui: { resourceUri: sociusTodayResource.uri, visibility: ['model'] } },
@@ -351,6 +352,7 @@ export function createSociusTodayTool(
     readWorkoutRecovery: ReturnType<typeof createOwnedWorkoutRecoveryReader>
     readTodayRecovery: ReturnType<typeof createOwnedTodayRecoveryReader>
     readSessionDraft: ReadSessionDraft
+    readNotes?: (date: string) => Promise<{ notes: string[]; more: boolean }>
     readDecision?: (date: string, revision: string) => Promise<DailyDecision>
   },
 ) {
@@ -425,9 +427,11 @@ export function createSociusTodayTool(
       const checkIn = assessment.status === 'saved' ? { status: 'saved' as const,
         checkIn: assessment.scale === '1-to-5' ? toLegacyDailyCheckIn(assessment.checkIn) : assessment.checkIn,
       } : assessment
+      const dailyNotes = await options.readNotes?.(context.localDate).catch(() => null)
       const result = { content, _meta: {
         today: {
           ...today,
+          dailyNotes,
           assessment,
           checkIn,
           ...session,
@@ -438,6 +442,9 @@ export function createSociusTodayTool(
         ...(options.checkInEnabled ? { checkInEnabled: true } : {}),
         ...(options.sessionDraftSavingEnabled ? { sessionDraftSavingEnabled: true } : {}),
       } }
+      if (dailyNotes && JSON.stringify(result).length > COACHING_CONTEXT_MAX_CHARACTERS) {
+        result._meta.today.dailyNotes = null
+      }
       if (JSON.stringify(result).length > COACHING_CONTEXT_MAX_CHARACTERS) {
         throw new CoachingContextError(503, 'Today exceeds the bounded response budget')
       }
