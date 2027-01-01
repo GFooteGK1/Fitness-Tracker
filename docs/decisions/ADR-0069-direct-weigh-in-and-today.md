@@ -15,3 +15,8 @@ Use a model-only launcher with no arguments for the existing full Today
 resource. The widget supplies the local offset, with the existing global
 entry and refresh operations still app-only. An older application retains
 the records and the dashboard. Refresh the host catalog after rollback.
+
+The Dot returned a successful tool acknowledgement without a visible
+widget. Also return the installed app's Open plugin link on the model
+path. It carries no athlete data or credentials. ChatGPT still requires
+the connected account. Verify the link after an app registration change.

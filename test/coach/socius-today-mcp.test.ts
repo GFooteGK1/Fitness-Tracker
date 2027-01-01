@@ -21,7 +21,7 @@ const config: CoachingOAuthConfig = {
   redirectUri: 'https://chatgpt.com/connector/oauth/synthetic-callback',
   resourceMetadataUrl: 'https://socius.synthetic.invalid/.well-known/oauth-protected-resource/api/mcp',
 }
-const resourceUri = 'ui://socius/today-v30.html'
+const resourceUri = 'ui://socius/today-v31.html'
 const legacyResourceUris = [
   'ui://socius/today.html', 'ui://socius/today-v2.html', 'ui://socius/today-v4.html',
   'ui://socius/today-v5.html', 'ui://socius/today-v6.html', 'ui://socius/today-v7.html',
@@ -37,6 +37,7 @@ const legacyResourceUris = [
   'ui://socius/today-v27.html',
   'ui://socius/today-v28.html',
   'ui://socius/today-v29.html',
+  'ui://socius/today-v30.html',
 ]
 const legacyActivityUris = ['ui://socius/activity.html', 'ui://socius/activity-v2.html']
 const activityUri = 'ui://socius/activity-v3.html'
@@ -147,22 +148,80 @@ describe('private Socius Today sidebar over authenticated stateless MCP', () => 
   })
   afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
-  it('opens the full Today widget from chat and lets the widget supply the local offset', async () => {
+  it('launches the full local-day widget from chat, without exposing note text or allowing writes', async () => {
     vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
-    const { client, writes } = await connect()
-    const name = 'show_socius_today'
+    const { client, writes } = await connect(owner, rows => {
+      rows.coach_daily_notes = [{ local_date: '2026-10-18', note: 'Heavy legs' }, { local_date: '2026-10-17', note: 'Old note' }]
+    })
     try {
-      expect((await client.listTools()).tools.find(t => t.name === name)).toMatchObject({
+      const { tools } = await client.listTools()
+      expect(tools.find(t => t.name === 'show_socius_today')).toMatchObject({
         annotations: { readOnlyHint: true }, _meta: { ui: { resourceUri, visibility: ['model'] } },
       })
-      const launch = await client.callTool({ name, arguments: {} })
-      expect(launch.content).toEqual([{ type: 'text', text: 'SociusFit Today opened.' }])
+      expect(tools.some(t => t.name === 'save_socius_daily_note')).toBe(false)
+      await expect(client.callTool({ name: 'save_socius_daily_note', arguments: {} })).rejects.toThrow('Unknown tool')
+      const launch = await client.callTool({ name: 'show_socius_today', arguments: {} })
+      const dashboardUrl = 'https://chatgpt.com/mcp-app/asdk_app_6ad54593c0d08191a17777b34a115172/open_socius_today'
+      expect(launch.content).toEqual([{ type: 'text', text: '[Open Today](' + dashboardUrl + ')' }])
+      expect(launch.structuredContent).toEqual({ dashboardUrl })
       expect(launch._meta).toBeUndefined()
-      expect((await client.callTool({ name, arguments: { whoopOnly: true } })).isError).toBe(true)
+      expect((await client.callTool({ name: 'show_socius_today', arguments: { whoopOnly: true } })).isError).toBe(true)
       const full = await client.callTool(today({ tzOffset: 360 }))
-      expect(full._meta?.today).toMatchObject({ date: '2026-10-18', sessions: expect.any(Array),
-        recovery: expect.any(Object), checkIn: { status: 'missing' } })
+      expect(full._meta?.today).toMatchObject({ date: '2026-10-18', dailyNotes: { notes: ['Heavy legs'], more: false },
+        sessions: expect.any(Array), recovery: expect.any(Object), checkIn: { status: 'missing' } })
+      expect(JSON.stringify(full.content)).not.toContain('Heavy legs')
       expect(writes).not.toHaveBeenCalled()
+    } finally { await client.close() }
+  })
+
+  it('saves separate daily observations once and recovers a lost reply across sessions', async () => {
+    vi.stubEnv('SOCIUS_MCP_TODAY_OWNER_ID', owner)
+    vi.stubEnv('SOCIUS_MCP_WRITES_ENABLED', 'true')
+    const { client, openClient, db, rows, session } = await connect()
+    const records: ContextRows[string] = []
+    rows.coach_daily_notes = records
+    let fail = true
+    const from = vi.mocked(db.from)
+    const original = from.getMockImplementation()!
+    from.mockImplementation(table => {
+      const query = original(table)
+      if (table !== 'coach_daily_notes') return query
+      return Object.assign(query, {
+        async insert(data: Record<string, unknown>) {
+          if (records.some(row => row.request_id === data.request_id)) return { error: { code: '23505' } }
+          records.push({ ...data, user_id: owner })
+          return { error: null }
+        },
+        async maybeSingle() {
+          if (fail) { fail = false; throw new Error('private provider detail') }
+          const result = await query.select('*')
+          return { data: result.data?.[0] }
+        },
+      })
+    })
+    const name = 'save_socius_daily_note'
+    const args = { requestId: '40000000-0000-4000-8000-000000000012', date: '2026-10-18', timezone: 'America/Chicago', note: 'Slept poorly. Legs heavy.' }
+    const save = (change = {}) => client.callTool({ name, arguments: { ...args, ...change } })
+    try {
+      expect((await client.listTools()).tools.find(t => t.name === name)?.annotations?.readOnlyHint).toBe(false)
+      session.authSubject = other
+      await expect(save()).rejects.toThrow()
+      session.authSubject = owner
+      for (const invalid of [{ note: '  ' }, { note: 'a'.repeat(1001) }, { user_id: other }, { date: '2026-10-19' },
+        { date: '2026-09-31' }, { requestId: 'bad' }, { timezone: 'bad time' }, { timezone: undefined, ratings: {} }]) {
+        expect((await save(invalid)).isError).toBe(true)
+      }
+      expect(records).toHaveLength(0)
+      expect((await save()).structuredContent).toMatchObject({ status: 'unconfirmed' })
+      const second = await openClient()
+      try {
+        expect((await second.callTool({ name, arguments: args })).structuredContent).toMatchObject({ status: 'saved' })
+        expect((await save({ note: 'Changed' })).structuredContent).toMatchObject({ status: 'conflict' })
+        expect((await save({ requestId: other, note: 'Feeling better' })).structuredContent).toMatchObject({ status: 'saved' })
+        const dashboard = await second.callTool(today({ tzOffset: 360 }))
+        expect(dashboard._meta?.today).toMatchObject({ dailyNotes: { notes: [args.note, 'Feeling better'] }, checkIn: { status: 'missing' } })
+        expect(records).toHaveLength(2)
+      } finally { await second.close() }
     } finally { await client.close() }
   })
 

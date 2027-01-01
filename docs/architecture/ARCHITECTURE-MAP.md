@@ -1,5 +1,9 @@
 # SociusFit Architecture Map
 
+[ADR-0070](../decisions/ADR-0070-daily-notes.md) keeps owner-scoped
+daily observations separate from check-in ratings and session revisions.
+Today displays the latest ten for the current local day.
+
 [ADR-0069](../decisions/ADR-0069-direct-weigh-in-and-today.md) lets the
 model launch the complete Today widget with show_socius_today.
 The global entry and local refresh remain app-only. Under the existing
