@@ -4,14 +4,6 @@ import { chartScript } from './nutrition-chart-ui'
 import { sociusCardStyles, sociusThemeStyles } from './socius-card-styles'
 import { trainingProgressMarkup, trainingProgressScript, trainingProgressStyles } from './training-progress-app-ui'
 
-function ratingField(label: string, choices: string[]) {
-  const options = choices.map((choice, index) => '<option value="' + (index + 1) + '">' + (index + 1) + ' · ' + choice + '</option>')
-  return '<label>' + label + '<select id="check-in-' + label.toLowerCase() + '" required>'
-    + '<option value="" disabled selected>Choose</option>' + options.join('') + '</select></label>'
-}
-
-const strainChoices = ['Very high', 'High', 'Moderate', 'Low', 'Very low']
-
 /** A self-contained MCP Apps resource. Athlete data arrives only through the host's tool bridge. */
 export const sociusTodayHtml = String.raw`<!doctype html>
 <html lang="en">
@@ -219,15 +211,14 @@ ${sociusCardStyles}
     #today-content > details.socius-card { border-top: 1px solid var(--line); }
     #check-in-panel { border-top: 1px solid var(--line); }
     #check-in-panel > summary { color: var(--accent); font-weight: 700; }
-    #check-in-fields { border: 0; padding: 0; margin: .65rem 0; min-inline-size: 0; }
-    #check-in-fields label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: .25rem; min-height: 52px; font-weight: 600; }
-    #check-in-fields select { width: 9.5rem; max-width: 100%; min-height: 44px; padding: .35rem;
-      border: 1px solid var(--muted); border-radius: .5rem; font: inherit; font-weight: 400;
-      background: var(--surface); color: var(--foreground); }
-    #check-in-fields select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-    #check-in-form button { margin-top: .4rem; }
-    #check-in-form button:disabled { cursor: default; }
+    #check-in-answers li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; justify-content: space-between; }
+    #check-in-answers progress { width: 38%; max-width: 10rem; accent-color: var(--accent); }
+    #food-snapshot { margin: .75rem 0; border-block: 1px solid var(--line); padding-block: .75rem; }
+    #food-snapshot h3 { font-size: 1rem; margin: 0; }
+    #food-snapshot p { margin: .35rem 0 0; }
+    #food-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(6rem, 100%), 1fr)); gap: .6rem; margin: .6rem 0 0; }
+    #food-totals dt { color: var(--muted); }
+    #food-totals dd { margin: .15rem 0 0; font-size: 1.1rem; font-weight: 650; font-variant-numeric: tabular-nums; }
     #check-in-status { margin-top: .75rem; }
     #check-in-status[data-error] { color: var(--danger); }
     .bullets { list-style: disc; padding-inline-start: 1.2rem; }
@@ -311,21 +302,17 @@ ${nutritionStyles}
           <summary>Morning check-in</summary>
           <p id="check-in-scale" class="muted"></p>
           <ul id="check-in-answers" class="bullets"></ul>
-          <form id="check-in-form" autocomplete="off" hidden>
-            <p id="check-in-instructions">1 is worst, 5 is best. A 5 means very low stress, fatigue or soreness.</p>
-            <fieldset id="check-in-fields" aria-label="How I am feeling" aria-describedby="check-in-instructions" disabled>
-              ${ratingField('Stress', strainChoices)}
-              ${ratingField('Fatigue', strainChoices)}
-              ${ratingField('Sleep', ['Very poor', 'Poor', 'Fair', 'Good', 'Very good'])}
-              ${ratingField('Soreness', strainChoices)}
-              ${ratingField('Motivation', ['Very low', 'Low', 'Moderate', 'High', 'Very high'])}
-            </fieldset>
-            <p id="check-in-warning" class="muted" hidden>Changing your ratings clears today’s saved draft.</p>
-            <button id="check-in-submit" type="submit" disabled>Save check-in</button>
-            <button id="check-in-draft" type="submit" class="secondary-action" hidden disabled>Save check-in &amp; draft session</button>
-          </form>
         </details>
         <p id="check-in-status" role="status" class="muted"></p>
+        <section id="food-snapshot" aria-labelledby="food-title" hidden>
+          <h3 id="food-title">Food logged</h3>
+          <p id="food-status" class="muted" role="status"></p>
+          <dl id="food-totals" hidden>
+            <div><dt>Meals</dt><dd id="food-count"></dd></div>
+            <div><dt>Energy</dt><dd id="food-energy"></dd></div>
+            <div><dt>Protein</dt><dd id="food-protein"></dd></div>
+          </dl>
+        </section>
         <button id="today-refresh" type="button" class="secondary-action">Refresh Today</button>
         <p id="today-refresh-status" role="status"></p>
       </section>
@@ -333,7 +320,7 @@ ${nutritionStyles}
         <h2 id="current-week-title">Current week</h2>
         <p id="current-week-status" class="muted" role="status"></p>
         <ul id="current-week-days"></ul>
-        <p id="current-week-hint" class="section-note muted" hidden>Need a change? Ask in chat to revise the week.</p>
+
       </section>
       <details id="training-session" class="socius-card" hidden>
         <summary><h2>Saved draft</h2></summary>
@@ -360,7 +347,7 @@ ${nutritionStyles}
               </dl>
               <p id="saved-session-history" class="section-note muted" hidden>Some saved workout evidence is unavailable.</p>
             </details>
-            <p class="section-note muted">Ask in SociusFit chat to adjust this draft.</p>
+
           </article>
         </div>
       </details>
@@ -431,8 +418,6 @@ ${trainingProgressMarkup}
 ${activityCardMarkup}
     </section>
     <section id="nutrition-content" aria-labelledby="view-title" hidden>
-      <button id="nutrition-log-meal" type="button">Log meal</button>
-      <p id="nutrition-log-feedback" class="muted" role="status"></p>
       <p id="nutrition-load" class="muted" role="status"></p>
       <button id="nutrition-retry" type="button" hidden>Try again</button>
 ${nutritionCardMarkup}
@@ -465,11 +450,7 @@ ${mcpHostBridgeScript}
         },
       });
       const activityDate = byId('activity-date');
-      const checkInForm = byId('check-in-form');
-      let savedRatings = null;
-      let hadCheckIn = false;
-      let savingCheckIn = false;
-      const checkInInputs = ['stress', 'fatigue', 'sleep', 'soreness', 'motivation'];
+      const ratingNames = ['stress', 'fatigue', 'sleep', 'soreness', 'motivation'];
       const relativeRatings = {
         lower: 'Lower than usual', usual: 'Usual', higher: 'Higher than usual',
         worse: 'Worse than usual', better: 'Better than usual',
@@ -480,9 +461,10 @@ ${mcpHostBridgeScript}
       let activityRequest = 0;
       let activeView = 'today';
       let nutritionRefresh = null;
-      let nutritionInFlight = false;
+      let nutritionInFlight = null;
+      let lastNutritionReadAt = null;
+      const nutritionIntervalMs = 30_000;
       let nutritionSignInRequired = false;
-      let hostSupportsDraft = false;
       let dayTimer = null;
       let deviceDay = localDayKey(new Date());
       let dayRevision = 0;
@@ -533,7 +515,7 @@ ${mcpHostBridgeScript}
         return { ...today, sessions, schedule: { status } };
       }
 
-      function renderAcceptedPlan(today, canWrite) {
+      function renderAcceptedPlan(today) {
         const state = today.schedule?.status;
         const upcoming = state === 'none' && today.upcomingWeek?.effectiveFrom > today.date
           ? today.upcomingWeek : null;
@@ -556,17 +538,14 @@ ${mcpHostBridgeScript}
         label.toggleAttribute('data-warning', !title || state === 'unverified');
         byId('schedule-title').textContent = title || 'Schedule unavailable';
         setNote('schedule-program', showStart ? upcoming.title : hasPlan ? today.schedule.programTitle : null);
-        const prompts = {
-          planned: canWrite ? 'Log what you did against this session in chat.' : 'Open session details to review your plan.',
-          completed: 'Ask in chat for your monthly training review.',
-          skipped: 'Ask in chat about your next session.',
-          unverified: 'Check your workout history before logging again.',
-          rest: 'Ask in chat about your next session.',
-          none: showStart ? 'Ask in chat to review your saved week.' : 'Ask in chat to review a week before accepting it.',
+        const scheduleNotes = {
+          planned: 'Planned work · completion not yet logged.',
+          unverified: 'The saved workout could not be matched to this session.',
+          none: showStart ? 'No session scheduled today.' : null,
         };
-        byId('schedule-next').textContent = !title ? 'Refresh Today to check your schedule.'
-          : !byId('saved-review').hidden || today.sessionDraftStatus === 'held' ? 'Review your training limits in chat before training.'
-          : prompts[state];
+        setNote('schedule-next', !title ? 'Refresh Today to check your schedule.'
+          : !byId('saved-review').hidden || today.sessionDraftStatus === 'held' ? 'Review your training limits before training.'
+          : scheduleNotes[state]);
         const statusLabels = { planned: 'Planned', completed: 'Completed · linked', unverified: 'Link unverified', skipped: 'Skipped' };
         byId('sessions').replaceChildren(...sessions.map(session => {
           const item = element('li', null, 'entry');
@@ -604,7 +583,7 @@ ${mcpHostBridgeScript}
           && days.some(day => day?.date === today.date)
           && days.every(day => day?.status === 'rest' || (Object.hasOwn(labels, day?.status)
             && typeof day.title === 'string' && Array.isArray(day.details)));
-        byId('current-week-hint').hidden = !verified;
+
         if (!verified) {
           renderedWeek = null;
           status.textContent = week?.status === 'none' ? 'No accepted week for today.' : 'Current week unavailable.';
@@ -673,8 +652,8 @@ ${mcpHostBridgeScript}
         if (assessment?.status === 'missing') return assessment;
         const answers = assessment?.checkIn;
         if (assessment?.status === 'saved' && answers) {
-          if (assessment.scale === '1-to-5' && checkInInputs.every(name => isRating(answers[name]))) return assessment;
-          if (assessment.scale === 'relative-to-usual' && checkInInputs.every(name =>
+          if (assessment.scale === '1-to-5' && ratingNames.every(name => isRating(answers[name]))) return assessment;
+          if (assessment.scale === 'relative-to-usual' && ratingNames.every(name =>
             (name === 'sleep' ? ['worse', 'usual', 'better'] : ['lower', 'usual', 'higher']).includes(answers[name]))) {
             return assessment;
           }
@@ -682,126 +661,29 @@ ${mcpHostBridgeScript}
         return { status: 'unavailable' };
       }
 
-      function checkInValues() {
-        return Object.fromEntries(checkInInputs.map(name => [name, Number(byId('check-in-' + name).value)]));
-      }
-
-      function ratingsMatch(answers, saved) {
-        return checkInInputs.every(name => answers[name] === (saved?.[name] ?? 0));
-      }
-
-      function syncCheckInControls() {
-        const answers = checkInValues();
-        const busy = savingCheckIn || byId('retry').disabled;
-        const disabled = checkInForm.hidden || busy || ratingsMatch(answers, savedRatings)
-          || !checkInInputs.every(name => isRating(answers[name]));
-        byId('check-in-fields').disabled = checkInForm.hidden || savingCheckIn;
-        byId('check-in-submit').disabled = disabled;
-        byId('check-in-draft').disabled = disabled || byId('check-in-draft').hidden;
-      }
-
-      function renderCheckIn(today, features) {
+      function renderCheckIn(today) {
         const assessment = parseAssessment(today.assessment ?? { ...today.checkIn, scale: 'relative-to-usual' });
         const saved = assessment.status === 'saved';
         const relative = assessment.scale === 'relative-to-usual';
-        const unavailable = assessment.status === 'unavailable';
-        const editable = features.checkInEnabled === true && !!today.assessment && !unavailable;
-        const panel = byId('check-in-panel');
-        const answers = checkInValues();
-        const ratings = saved && !relative ? assessment.checkIn : null;
-        // Same-day reads may arrive while the athlete is still choosing ratings.
-        const editing = !ratingsMatch(answers, savedRatings) && !ratingsMatch(answers, ratings);
-        savedRatings = ratings;
-        panel.hidden = !saved && !editable;
-        if (!editing) {
-          for (const name of checkInInputs) byId('check-in-' + name).value = ratings ? String(ratings[name]) : '';
-          if (checkInForm.hidden || saved !== hadCheckIn) panel.open = editable && !saved;
-        }
-        hadCheckIn = saved;
-        checkInForm.hidden = !editable;
-        byId('check-in-warning').hidden = today.sessionDraftStatus !== 'saved';
-        byId('check-in-draft').hidden = !hostSupportsDraft || !features.sessionDraftSavingEnabled
-          || !byId('saved-review').hidden || !['missing', 'saved'].includes(today.sessionDraftStatus)
-          || !['planned', 'rest', 'none'].includes(today.schedule?.status);
         const status = byId('check-in-status');
-        status.textContent = unavailable ? 'Check-in unavailable. Refresh Today to check.'
-          : editing && editable ? 'Your changes are not saved.'
-          : saved ? 'Check-in saved for today.'
-          : editable ? 'No check-in saved today.' : 'Check-ins are off.';
-        status.toggleAttribute('data-error', unavailable);
-        const showAnswers = saved && (relative || !editable);
-        byId('check-in-scale').hidden = !showAnswers;
+        status.textContent = saved ? 'Check-in saved for today.'
+          : assessment.status === 'missing' ? 'No check-in saved today.' : 'Check-in unavailable.';
+        status.toggleAttribute('data-error', assessment.status === 'unavailable');
+        byId('check-in-panel').hidden = !saved;
         byId('check-in-scale').textContent = relative ? 'Compared with usual' : '1 (worst) to 5 (best)';
-        byId('check-in-answers').replaceChildren(...(showAnswers ? checkInInputs.map(name => {
+        byId('check-in-answers').replaceChildren(...(saved ? ratingNames.map(name => {
           const label = name[0].toUpperCase() + name.slice(1);
           const answer = assessment.checkIn[name];
-          return element('li', label + ' · ' + (relative ? relativeRatings[answer] : answer));
+          const row = element('li', label + ' · ' + (relative ? relativeRatings[answer] : answer + '/5'));
+          if (!relative) {
+            const bar = document.createElement('progress');
+            bar.max = 5;
+            bar.value = answer;
+            bar.setAttribute('aria-hidden', 'true');
+            row.append(bar);
+          }
+          return row;
         }) : []));
-      }
-
-      async function submitCheckIn(event) {
-        event.preventDefault();
-        if (host.closed || refreshTodayIfDateChanged() || byId('check-in-submit').disabled) return;
-        const checkIn = checkInValues();
-        if (!checkInInputs.every(name => isRating(checkIn[name]))) return;
-        const draft = byId('check-in-draft');
-        const requestDraft = event.submitter === draft && !draft.disabled;
-        const date = deviceDay;
-        const tzOffset = new Date().getTimezoneOffset();
-        const day = dayRevision;
-        const current = () => !host.closed && !refreshTodayIfDateChanged() && dayRevision === day;
-        const status = byId('check-in-status');
-        savingCheckIn = true;
-        syncCheckInControls();
-        status.textContent = 'Saving your check-in…';
-        status.removeAttribute('data-error');
-        try {
-          // Always reconcile through Today, including after a lost receipt. Never retry the write.
-          const result = await host.request('tools/call', {
-            name: 'save_socius_today_check_in', arguments: { date, tzOffset, checkIn },
-          }).catch(() => null);
-          if (!current()) return;
-          if (result?._meta?.['mcp/www_authenticate']) {
-            status.textContent = 'Reconnect SociusFit in ChatGPT to save your check-in.';
-            status.toggleAttribute('data-error', true);
-            return;
-          }
-          status.textContent = 'Checking your saved ratings…';
-          const today = await loadToday(true, true);
-          if (!current() || !today) return;
-          if (!ratingsMatch(checkIn, savedRatings)) {
-            status.textContent = 'Could not confirm these ratings. Check your answers before saving again.';
-            status.toggleAttribute('data-error', true);
-            return;
-          }
-          const panel = byId('check-in-panel');
-          panel.open = false;
-          if (activeView === 'today') panel.querySelector('summary').focus();
-          if (!requestDraft) return;
-          const revision = today.assessment.revision;
-          const receipt = result?._meta?.savedCheckIn;
-          if ((receipt && (receipt.date !== date || (receipt.revision && receipt.revision !== revision)))
-            || draft.hidden || checkInForm.hidden || today.sessionDraftStatus !== 'missing'
-            || activeView !== 'today' || document.visibilityState !== 'visible'
-            || tzOffset !== new Date().getTimezoneOffset() || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(revision)) {
-            status.textContent += ' Review Today before requesting a draft in chat.';
-            return;
-          }
-          const response = await host.request('ui/message', {
-            role: 'user',
-            content: [{ type: 'text', text: 'Draft today’s session. Use expectedLocalDate ' + date
-              + ' and browser tzOffset ' + tzOffset + ' minutes (JavaScript getTimezoneOffset). Pass expectedCheckInRevision '
-              + revision + ' unchanged to prepare_today_session_draft. Use save_today_session_draft to validate and save the session to Today.' }],
-          }).catch(() => null);
-          if (current()) status.textContent += response && typeof response === 'object' && !Array.isArray(response) && !response.isError
-            ? ' Draft requested in chat. Refresh Today after it saves.'
-            : ' Check chat before requesting the draft again.';
-        } finally {
-          if (dayRevision === day) {
-            savingCheckIn = false;
-            syncCheckInControls();
-          }
-        }
       }
 
       function renderTrainingSession(today) {
@@ -819,8 +701,8 @@ ${mcpHostBridgeScript}
         byId('saved-session-draft').hidden = !visible;
         byId('saved-session-kind').textContent = visible ? kinds[draft.dayType] : '';
         setNote('saved-session-decision', !visible ? null
-          : today.sessionDecision === 'accepted' ? (draft.dayType === 'rest' ? 'Rest day accepted.' : 'Accepted. Report your actual work in chat.')
-          : today.sessionDecision === 'pending' ? 'Tell chat to accept this session or request a change.'
+          : today.sessionDecision === 'accepted' ? (draft.dayType === 'rest' ? 'Rest day accepted.' : 'Accepted session')
+          : today.sessionDecision === 'pending' ? 'Awaiting acceptance'
           : today.sessionDecision === 'unavailable' ? 'Acceptance status unavailable.' : null);
         setNote('saved-session-change', visible && today.sessionSaveKind === 'first' ? 'Saved without edits'
           : visible && today.sessionSaveKind === 'revised' ? 'Revised after feedback' : null);
@@ -1020,7 +902,7 @@ ${mcpHostBridgeScript}
       function render(today, features) {
         const hasDate = renderToday(today);
         const training = withLegacySchedule(today);
-        renderAcceptedPlan(training, features.checkInEnabled === true);
+        renderAcceptedPlan(training);
         renderCurrentWeek(today);
         const daily = today.dailyNotes;
         const notes = daily === null ? ['Notes unavailable. Refresh to try again.'] : (daily?.notes || []);
@@ -1028,12 +910,14 @@ ${mcpHostBridgeScript}
         panel.hidden = notes.length === 0;
         panel.querySelector('summary').textContent = daily?.more ? 'How I feel · latest 10 notes' : 'How I feel';
         byId('daily-note-list').replaceChildren(...notes.map(note => element('li', note)));
-        renderCheckIn(today, features);
+        renderCheckIn(today);
         renderTrainingSession(training);
         const activityAvailable = features.activityEnabled === true && timezone && hasDate;
         const nutritionAvailable = features.nutritionEnabled === true && timezone;
         byId('show-activity').hidden = !activityAvailable;
         byId('show-nutrition').hidden = !nutritionAvailable;
+        byId('food-snapshot').hidden = !nutritionAvailable;
+        if (nutritionAvailable && activeView !== 'nutrition') void loadNutrition(false, true);
         byId('view-switch').hidden = !activityAvailable && !nutritionAvailable;
         if (activityAvailable && !activityDate.max) {
           activityDate.max = today.date;
@@ -1065,9 +949,9 @@ ${mcpHostBridgeScript}
         void loadToday(true);
       }
 
-      async function loadToday(refresh = false, confirmingCheckIn = false) {
+      async function loadToday(refresh = false) {
         const retry = byId('retry');
-        if (retry.disabled || host.closed || (savingCheckIn && !confirmingCheckIn)) return;
+        if (retry.disabled || host.closed) return;
         const revision = dayRevision;
         todayReadRevision += 1;
         const refreshStatus = byId('today-refresh-status');
@@ -1075,7 +959,6 @@ ${mcpHostBridgeScript}
         refreshStatus.textContent = refresh ? 'Checking saved training…' : '';
         if (!refresh) byId('whoop-refresh-status').textContent = '';
         retry.disabled = true;
-        syncCheckInControls();
         byId('error-message').textContent = '';
         syncTodayVisibility();
         try {
@@ -1088,7 +971,6 @@ ${mcpHostBridgeScript}
             trainingProgress.setCapabilities(capabilities);
             supportsOpenLink = Boolean(capabilities.openLinks);
             byId('whoop-settings').hidden = !supportsOpenLink && typeof window.openai?.openExternal !== 'function';
-            hostSupportsDraft = Boolean(capabilities.message?.text);
             initialized = true;
           }
           const result = await host.request('tools/call', {
@@ -1108,14 +990,13 @@ ${mcpHostBridgeScript}
           }
           render(result._meta.today, result._meta);
           lastTrainingReadAt = Date.now();
-          if (refresh) refreshStatus.textContent = confirmingCheckIn ? '' : 'Today refreshed.';
+          if (refresh) refreshStatus.textContent = 'Today refreshed.';
           return result._meta.today;
         } catch {
           if (!host.closed && revision === dayRevision) showError('Could not load your saved training. Try again to reconnect to the view.');
         } finally {
           retry.disabled = false;
-          syncCheckInControls();
-          byId('today-refresh').disabled = false;
+            byId('today-refresh').disabled = false;
           if (!host.closed && revision !== dayRevision) void loadToday();
           else syncTodayVisibility();
         }
@@ -1195,38 +1076,17 @@ ${mcpHostBridgeScript}
         dayRevision += 1;
         byId('today-content').hidden = true;
         byId('today-date').hidden = true;
-        savingCheckIn = false;
-        savedRatings = null;
-        hadCheckIn = false;
-        checkInForm.reset();
-        checkInForm.hidden = true;
+        byId('daily-notes').open = false;
+        byId('food-snapshot').hidden = true;
+        byId('nutrition-card').hidden = true;
+        byId('food-totals').hidden = true;
+        if (activeView === 'nutrition') void loadNutrition(true);
         byId('check-in-panel').open = false;
         byId('training-session').open = false;
         byId('accepted-plan-details').open = false;
         byId('last-workout').open = false;
         void loadToday();
         return true;
-      }
-
-      async function requestCorrection(date, kind, button, feedback) {
-        if (host.closed || activityDate.value !== date || button.disabled) return;
-        const fallback = 'In SociusFit chat, name the ' + kind + ' from ' + date + ' and describe the correction.';
-        feedback.textContent = fallback;
-        if (!hostSupportsDraft) return;
-        button.disabled = true;
-        try {
-          const result = await host.request('ui/message', {
-            role: 'user',
-            content: [{ type: 'text', text: 'Help me correct a ' + kind + ' from ' + date + ' (' + timezone
-              + '). Read the saved records for that date and ask which one and what to change. Do not save anything yet.' }],
-          });
-          if (result?.isError) throw new Error('Chat unavailable');
-          feedback.textContent = 'Continue in chat. After a verified save, refresh this day.';
-        } catch {
-          feedback.textContent = fallback;
-        } finally {
-          if (!host.closed) button.disabled = false;
-        }
       }
 
       async function loadActivity() {
@@ -1261,7 +1121,7 @@ ${mcpHostBridgeScript}
           }
           const activity = result?._meta?.activity;
           if (activity?.date !== date || activity.timezone !== timezone) throw new Error('Activity day did not match');
-          renderActivity(activity, requestCorrection);
+          renderActivity(activity);
           refresh.disabled = false;
           status.textContent = '';
         } catch {
@@ -1299,24 +1159,50 @@ ${mcpHostBridgeScript}
         window.clearTimeout(dayTimer);
       }
 
-      async function loadNutrition(userRequested = false) {
-        if (host.closed || activeView !== 'nutrition' || document.visibilityState === 'hidden' || nutritionInFlight) return;
-        if (userRequested) nutritionSignInRequired = false;
+      function renderFoodSnapshot(current) {
+        const count = current?.mealCount;
+        const empty = current?.mealStatus === 'no_records' && count === 0;
+        const partial = current?.mealStatus === 'partial';
+        const available = (partial && count === null) || (Number.isSafeInteger(count) && count > 0
+          && (partial || current.mealStatus === 'available'));
+        byId('food-totals').hidden = !available;
+        setNote('food-status', empty ? 'No meals logged today.'
+          : !available ? 'Food totals unavailable.'
+          : partial ? 'Partial totals from saved meals.' : null);
+        if (!available) return;
+        const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+        byId('food-count').textContent = count === null ? 'Unknown' : String(count);
+        byId('food-energy').textContent = format.format(current.totals.calories) + ' kcal';
+        byId('food-protein').textContent = format.format(current.totals.protein) + ' g';
+      }
+
+      async function loadNutrition(userRequested = false, overview = false) {
+        if (host.closed || (!overview && activeView !== 'nutrition') || byId('show-nutrition').hidden) return;
+        if (refreshTodayIfDateChanged()) return;
+        // Explicit refreshes and new Today snapshots supersede any older read.
+        if (nutritionInFlight?.day === dayRevision && !overview && !userRequested) return;
+        if (!overview && document.visibilityState === 'hidden') return;
+        if (userRequested || overview) nutritionSignInRequired = false;
         if (nutritionSignInRequired) return;
+        const request = { day: dayRevision };
+        const currentRequest = () => !host.closed && request.day === dayRevision && nutritionInFlight === request;
         const card = byId('nutrition-card');
         const status = byId('nutrition-load');
         const retryButton = byId('nutrition-retry');
         const refreshButton = byId('nutrition-refresh');
         const alreadyLoaded = !card.hidden;
-        nutritionInFlight = true;
+        nutritionInFlight = request;
+        lastNutritionReadAt = null;
+        if (byId('food-totals').hidden) setNote('food-status', 'Checking saved meals…');
         retryButton.hidden = true;
         refreshButton.disabled = true;
         if (!alreadyLoaded) status.textContent = 'Loading saved nutrition…';
         else if (userRequested) status.textContent = 'Refreshing totals…';
         try {
           const result = await host.request('tools/call', { name: 'read_socius_nutrition', arguments: { timezone } });
-          if (host.closed) return;
+          if (!currentRequest() || refreshTodayIfDateChanged()) return;
           if (result?._meta?.['mcp/www_authenticate']) {
+            renderFoodSnapshot(null);
             nutritionSignInRequired = true;
             card.hidden = true;
             refreshButton.hidden = true;
@@ -1324,24 +1210,29 @@ ${mcpHostBridgeScript}
             retryButton.hidden = false;
             return;
           }
-          if (result?.isError || !result?._meta?.nutrition) throw new Error('Nutrition result missing');
-          renderNutrition(result._meta.nutrition);
-          const current = result._meta.nutrition;
+          const current = result?._meta?.nutrition;
+          if (result?.isError || current?.date !== deviceDay) throw new Error('Nutrition result missing');
+          renderNutrition(current);
+          renderFoodSnapshot(current);
           const changed = current.date !== chartDate;
           chartDate = current.date;
-          if ((userRequested || changed) && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
+          lastNutritionReadAt = Date.now();
+          if (activeView === 'nutrition' && (userRequested || changed) && !byId('nutrition-trends-panel').hidden && byId('nutrition-trends').open) void loadNutritionTrends();
           refreshButton.hidden = false;
           status.textContent = userRequested ? 'Nutrition totals refreshed.' : '';
         } catch {
-          if (!host.closed) {
+          if (currentRequest()) {
+            renderFoodSnapshot(null);
             status.textContent = alreadyLoaded
               ? 'Refresh unavailable. Showing the last loaded totals.' : 'Could not load saved nutrition.';
             refreshButton.hidden = true;
             retryButton.hidden = false;
           }
         } finally {
-          nutritionInFlight = false;
-          refreshButton.disabled = false;
+          if (nutritionInFlight === request) {
+            nutritionInFlight = null;
+            refreshButton.disabled = false;
+          }
         }
       }
 
@@ -1425,29 +1316,6 @@ ${mcpHostBridgeScript}
           if (button.dataset.nutritionView === 'trends' && byId('nutrition-trends').open) void loadNutritionTrends();
         });
       }
-      byId('nutrition-log-meal').addEventListener('click', async event => {
-        const button = event.currentTarget;
-        const feedback = byId('nutrition-log-feedback');
-        const instructions = 'In SociusFit chat, send a photo or description of the meal you want to log.';
-        if (!hostSupportsDraft) {
-          feedback.textContent = instructions;
-          return;
-        }
-        button.disabled = true;
-        feedback.textContent = 'Opening meal logging in chat…';
-        try {
-          const result = await host.request('ui/message', {
-            role: 'user',
-            content: [{ type: 'text', text: 'Help me log a meal. Ask me to share a photo or description of what I ate. This request contains no meal details.' }],
-          });
-          if (result?.isError) throw new Error('Meal logging could not open');
-          if (!host.closed) feedback.textContent = 'Meal logging requested. ' + instructions;
-        } catch {
-          if (!host.closed) feedback.textContent = instructions;
-        } finally {
-          if (!host.closed) button.disabled = false;
-        }
-      });
       for (const days of [30, 90]) {
         byId('nutrition-trends-' + days).addEventListener('click', () => {
           trendsDays = days;
@@ -1491,8 +1359,10 @@ ${mcpHostBridgeScript}
           if (byId('training-progress').open) trainingProgress.refresh();
         }
         if (view === 'nutrition') {
-          refreshNutrition();
-          nutritionRefresh = window.setInterval(refreshNutrition, 30_000);
+          // Today already fetched these totals. Reuse them only within the refresh window.
+          if (chartDate !== localDayKey(new Date()) || lastNutritionReadAt === null
+            || Date.now() - lastNutritionReadAt >= nutritionIntervalMs) refreshNutrition();
+          nutritionRefresh = window.setInterval(refreshNutrition, nutritionIntervalMs);
         }
       }
 
@@ -1530,14 +1400,6 @@ ${mcpHostBridgeScript}
       byId('activity-refresh').addEventListener('click', loadActivity);
       byId('activity-retry').addEventListener('click', loadActivity);
 
-      checkInForm.addEventListener('change', () => {
-        const unchanged = ratingsMatch(checkInValues(), savedRatings);
-        byId('check-in-status').textContent = !unchanged ? 'Your changes are not saved.'
-          : hadCheckIn ? 'Check-in saved for today.' : 'No check-in saved today.';
-        byId('check-in-status').removeAttribute('data-error');
-        syncCheckInControls();
-      });
-      checkInForm.addEventListener('submit', submitCheckIn);
       byId('today-refresh').addEventListener('click', () => { if (!refreshTodayIfDateChanged()) void loadToday(true); });
       byId('retry').addEventListener('click', () => void loadToday());
       refreshTodayIfDateChanged();

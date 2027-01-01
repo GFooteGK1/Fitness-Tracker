@@ -1,5 +1,8 @@
 # SociusFit Architecture Map
 
+[ADR-0071](../decisions/ADR-0071-dashboard-and-chat.md) makes Today,
+History and Nutrition viewers. Alfred and ChatGPT handle entry in conversation.
+
 [ADR-0070](../decisions/ADR-0070-daily-notes.md) keeps owner-scoped
 daily observations separate from check-in ratings and session revisions.
 Today displays the latest ten for the current local day.

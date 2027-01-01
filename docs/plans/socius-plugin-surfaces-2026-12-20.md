@@ -1,5 +1,8 @@
 # SociusFit plugin handoff · December 20, 2026
 
+Updated January 1, 2027. [ADR-0071](../decisions/ADR-0071-dashboard-and-chat.md)
+supersedes the data entry and chat handoff controls described below.
+
 Greg confirmed this direction through Alfred at 6:31 p.m. CT. It applies [ADR-0039](../decisions/ADR-0039-chosen-llm-and-durable-context.md) to the athlete interface.
 
 ## Product direction

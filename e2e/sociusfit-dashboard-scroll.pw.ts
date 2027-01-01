@@ -133,44 +133,43 @@ for (const theme of ['light', 'dark']) {
   const [background, surface, ink, muted, accent, danger] = theme === 'light'
     ? ['rgb(233, 238, 245)', 'rgb(255, 255, 255)', 'rgb(0, 23, 63)', 'rgb(81, 88, 99)', 'rgb(71, 99, 17)', 'rgb(165, 43, 50)']
     : ['rgb(22, 25, 29)', 'rgb(34, 37, 42)', 'rgb(230, 236, 245)', 'rgb(170, 178, 191)', 'rgb(213, 245, 152)', 'rgb(255, 173, 178)']
-  test('checks in by keyboard on a narrow phone in ' + theme, async ({ page }, info) => {
+  test('reads saved ratings and food by keyboard on a narrow phone in ' + theme, async ({ page }, info) => {
     await page.setViewportSize({ width: 320, height: 844 })
-    const saves: HostRequest[] = []
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const calls: HostRequest[] = []
     const saved = toolResults.open_socius_today
     const widget = await openDashboard(page, request => {
-      if (request.method === 'ui/initialize') return { hostContext: { ...hostContext, theme } }
-      if (request.params?.name === 'save_socius_today_check_in') {
-        saves.push(request)
-        return { _meta: { savedCheckIn: request.params.arguments } }
-      }
-      if (request.params?.name === 'open_socius_today' && saves.length) {
-        const assessment = { status: 'saved', scale: '1-to-5', checkIn: saves[0].params?.arguments?.checkIn }
+      calls.push(request)
+      if (request.method === 'ui/initialize') return { hostContext: { ...hostContext, theme }, hostCapabilities: { message: { text: {} } } }
+      if (request.params?.name === 'open_socius_today') {
+        const assessment = { status: 'saved', scale: '1-to-5',
+          checkIn: { stress: 5, fatigue: 4, sleep: 3, soreness: 2, motivation: 1 } }
         return { _meta: { ...saved, today: { ...saved.today, assessment } } }
       }
       return defaultHostResponse(request)
     })
     const panel = widget.locator('#check-in-panel')
-    await expect(panel.locator('summary')).toHaveText('Morning check-in')
-    for (const field of ['Stress', 'Fatigue', 'Sleep', 'Soreness', 'Motivation']) {
-      const input = panel.getByRole('combobox', { name: field })
-      await expect(input).toHaveValue('')
-      await input.press('End')
-      await expect(input).toHaveValue('5')
-      expect(await input.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+    const summary = panel.locator('summary')
+    await expect(summary).toHaveText('Morning check-in')
+    expect(await summary.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+    await summary.press('Enter')
+    await expect(summary).toBeFocused()
+    await expect(panel.getByText('Stress · 5/5')).toBeVisible()
+    await expect(panel.getByText('Motivation · 1/5')).toBeVisible()
+    await expect(widget.locator('#food-energy')).toHaveText('887 kcal')
+    await expect(widget.locator('form, select, textarea, input:not([type=date])')).toHaveCount(0)
+    for (const area of [panel, widget.locator('#food-snapshot')]) {
+      expect(await area.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     }
-    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    const submit = panel.getByRole('button', { name: 'Save check-in', exact: true })
-    await submit.focus()
     await page.screenshot({ path: info.outputPath('morning.png') })
-    await submit.press('Enter')
-    await expect(widget.locator('#check-in-status')).toHaveText('Check-in saved for today.')
-    await expect(panel.locator('summary')).toBeFocused()
+    await summary.press('Enter')
     await expect(panel).toHaveJSProperty('open', false)
-    expect(saves).toHaveLength(1)
-    expect(saves[0].params?.arguments).toMatchObject({ date, tzOffset: 360 })
+    expect(calls.filter(r => r.method === 'ui/message')).toEqual([])
+    expect(calls.filter(r => r.method === 'tools/call').map(r => r.params?.name))
+      .toEqual(['open_socius_today', 'read_socius_nutrition'])
   })
 
-  test('week, history, chat correction and progress in ' + theme, async ({ page }, info) => {
+  test('read-only week, history and progress in ' + theme, async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 })
     const calls: HostRequest[] = []
     const saved = toolResults.open_socius_today
@@ -204,12 +203,8 @@ for (const theme of ['light', 'dark']) {
     await expect(widget.locator('#activity-meals .activity-detail')).toContainText('467 kcal estimated')
     await expect(widget.locator('#activity-meals')).toContainText('Text entry')
     await page.screenshot({ path: info.outputPath('history.png') })
-    await widget.locator('[data-correct="meals"] button').press('Enter')
-    await expect(widget.locator('[data-correct="meals"] [role="status"]')).toContainText('Continue in chat')
-    const messages = calls.filter(call => call.method === 'ui/message')
-    expect(messages).toHaveLength(1)
-    expect(messages[0].params?.content?.[0].text).toContain('meal from ' + latestWorkoutDate)
-    expect(JSON.stringify(messages)).not.toMatch(/Chicken salad|467/)
+    await expect(widget.locator('[data-correct]')).toHaveCount(0)
+    expect(calls.filter(call => call.method === 'ui/message')).toEqual([])
     fail = true
     await widget.locator('#activity-refresh').press('Enter')
     await expect(widget.locator('#activity-load')).toHaveCSS('color', danger)
@@ -374,10 +369,10 @@ test.describe('SociusFit Today’s training session', () => {
     const sessionToggle = session.locator('summary').first()
     const heading = session.getByRole('heading', { name: draft.title })
     await expect(widget.locator('#schedule-title')).toHaveText('Bench press ladder')
-    await expect(checkIn.getByRole('combobox')).toHaveCount(5)
+    await expect(checkIn.getByRole('combobox')).toHaveCount(0)
     await expect(session).toBeHidden()
-    await expect(checkIn).toHaveJSProperty('open', true)
-    await expect(checkIn.getByLabel('Stress')).toHaveValue('')
+    await expect(checkIn).toBeHidden()
+    await expect(widget.locator('#check-in-status')).toHaveText('No check-in saved today.')
     savedInChat = true
     await widget.getByRole('button', { name: 'Refresh Today' }).press('Enter')
     await expect(widget.locator('#check-in-status')).toHaveText('Check-in saved for today.')
@@ -385,7 +380,7 @@ test.describe('SociusFit Today’s training session', () => {
     await expect(session).toHaveJSProperty('open', false)
     await expect(checkIn).toHaveJSProperty('open', false)
     await checkIn.locator('summary').press('Enter')
-    await expect(checkIn.getByLabel('Stress')).toHaveValue('4')
+    await expect(checkIn.getByText('Stress · 4/5')).toBeVisible()
     await sessionToggle.press('Enter')
     await expect(heading).toBeVisible()
     await expect(session.getByText('3 sets × 5 reps')).toBeVisible()
@@ -399,8 +394,8 @@ test.describe('SociusFit Today’s training session', () => {
     currentDate = '2026-11-24'
     await page.clock.fastForward(12 * 60 * 60 * 1000 + 60_000)
     await expect(widget.locator('#today-date')).toHaveAttribute('datetime', currentDate)
-    await expect(checkIn).toHaveJSProperty('open', true)
-    await expect(checkIn.getByLabel('Stress')).toHaveValue('')
+    await expect(checkIn).toBeHidden()
+    await expect(widget.locator('#check-in-status')).toHaveText('No check-in saved today.')
     await expect(session).toBeHidden()
     await expect(widget.locator('#check-in-answers')).toBeEmpty()
   })
@@ -464,7 +459,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
         linked = true
         await widget.locator('#today-refresh').press('Enter')
         await expect(title).toHaveText('Completed · workout linked')
-        await expect(widget.locator('#schedule-next')).toContainText('monthly training review')
+        await expect(widget.locator('#schedule-next')).toBeHidden()
         expect(await widget.locator('#dashboard-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       })
     }
@@ -542,12 +537,8 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       const nav = widget.getByRole('navigation', { name: 'Nutrition views' })
       const log = widget.getByRole('button', { name: 'Log meal' })
       await expect(nav.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true')
-      expect(await overComposer(page, log)).toBe(true)
-      expect((await log.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-      await log.tap()
-      await expect(widget.locator('#nutrition-log-feedback')).toContainText('send a photo or description')
-      expect(messages).toHaveLength(1)
-      expect(messages[0]).toContain('Ask me to share a photo or description')
+      await expect(log).toHaveCount(0)
+      expect(messages).toHaveLength(0)
       const progress = widget.locator('#nutrition-progress')
       await expect(progress).toContainText('887 kcal / 2,090 kcal')
       await expect(progress).toContainText('1,203 kcal left')
@@ -750,7 +741,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 844 }
       await viewSwitch.getByRole('button', { name: 'Nutrition' }).tap()
       const refresh = widget.getByRole('button', { name: 'Refresh totals' })
       await expect(refresh).toBeEnabled()
-      await expect(widget.getByRole('button', { name: 'Log meal' })).toBeVisible()
+      await expect(widget.getByRole('button', { name: 'Log meal' })).toHaveCount(0)
       if (viewport.width === 390) {
         await updateComposerInset(page, 224)
         await widget.getByRole('navigation', { name: 'Nutrition views' }).getByRole('button', { name: 'Trends' }).tap()

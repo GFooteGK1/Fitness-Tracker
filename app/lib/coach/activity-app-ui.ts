@@ -33,7 +33,6 @@ export const activityStyles = String.raw`
     .activity-record summary span { display: block; margin-top: .2rem; }
     .activity-record p { margin-top: .4rem; }
     .activity-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
-    #activity-card [data-correct] { margin-top: .75rem; }
     #activity-card [role="status"]:not(:empty) { margin-top: .5rem; }
     #training-progress.socius-card { border-top: 1px solid var(--line); }
     @media (min-width: 38rem) {
@@ -61,7 +60,7 @@ export const activityCardMarkup = String.raw`
 `
 
 export const activityRendererScript = String.raw`
-      function renderActivity(activity, onCorrect) {
+      function renderActivity(activity) {
         if (!activity || typeof activity.date !== 'string' || typeof activity.timezone !== 'string') {
           throw new Error('Activity result missing');
         }
@@ -118,22 +117,6 @@ export const activityRendererScript = String.raw`
           });
           const list = document.getElementById('activity-' + domain);
           list.replaceChildren(...entries);
-          const section = list.parentElement;
-          section.querySelector('[data-correct]')?.remove();
-          if (onCorrect && entries.length && activity.corrections?.[domain] === true) {
-            const control = document.createElement('div');
-            control.dataset.correct = domain;
-            const button = document.createElement('button');
-            const kind = domain === 'meals' ? 'meal' : 'workout';
-            button.type = 'button';
-            button.className = 'secondary-action';
-            button.textContent = 'Correct a ' + kind + ' in chat';
-            const feedback = document.createElement('p');
-            feedback.setAttribute('role', 'status');
-            button.addEventListener('click', () => onCorrect(activity.date, kind, button, feedback));
-            control.append(button, feedback);
-            section.append(control);
-          }
         }
         document.getElementById('activity-meals-coverage').hidden = activity.meals.status === 'unavailable';
         const card = document.getElementById('activity-card');

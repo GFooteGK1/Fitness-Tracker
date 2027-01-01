@@ -47,11 +47,12 @@ export const legacySociusTodayResourceUris: readonly string[] = [
   'ui://socius/today-v28.html',
   'ui://socius/today-v29.html',
   'ui://socius/today-v30.html',
+  'ui://socius/today-v31.html',
 ]
 
 export const sociusTodayResource = {
-  // ChatGPT caches by URI. v31 shows the owner's daily notes.
-  uri: 'ui://socius/today-v31.html',
+  // ChatGPT caches by URI. v32 is the read-only dashboard.
+  uri: 'ui://socius/today-v32.html',
   name: 'SociusFit Today',
   mimeType: 'text/html;profile=mcp-app',
 } as const
@@ -97,7 +98,7 @@ export const todayDashboardUrl = 'https://chatgpt.com/mcp-app/asdk_app_6ad54593c
 export const showSociusTodayTool = {
   name: 'show_socius_today',
   title: 'Show the full SociusFit Today dashboard',
-  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. Include the returned clickable Open Today link in your reply even if the widget is unavailable. The widget loads training, notes, check-in and recovery for the local day. This never saves or starts a check-in.',
+  description: 'Use for “show me today” or “open my SociusFit dashboard”. Call with no arguments. Include the returned clickable Open Today link in your reply even if the widget is unavailable. The read-only dashboard shows training, logged meals, notes, check-in and recovery for the local day. This never saves or starts a check-in.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
   _meta: { ui: { resourceUri: sociusTodayResource.uri, visibility: ['model'] } },
@@ -106,10 +107,10 @@ export const showSociusTodayTool = {
 export const startSociusMorningCheckInTool = {
   name: 'start_socius_morning_check_in',
   title: 'Start morning check-in',
-  description: 'Start or show today’s morning check-in when the athlete wants to check in. Call with no arguments to offer the form and five questions. In chat or voice, collect only missing ratings. This does not save answers or request a workout.',
+  description: 'Start a morning check-in in chat or voice. Call with no arguments. Ask only for the missing ratings in order. Never infer scores from a note. This does not save answers or request a workout.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
-  _meta: { ui: { resourceUri: sociusTodayResource.uri, visibility: ['model'] } },
+  _meta: { ui: { visibility: ['model'] } },
 } as const
 
 // Keep the chat launch separate from the app's private, offset-aware hydration.
@@ -122,7 +123,7 @@ export const morningCheckInPrompt = {
     const scale = 'Rate each from 1 (worst) to 5 (best). A 5 means very low stress, fatigue and soreness, very good sleep and very high motivation.'
     return {
       content: [{ type: 'text' as const, text: 'How are you feeling this morning? ' + scale
-        + ' Use the form or reply in this order — ' + fields.join(', ') + '. Nothing has been saved by this request.' }],
+        + ' Reply in this order — ' + fields.join(', ') + '. Nothing has been saved by this request.' }],
       structuredContent: { fields, scale, saved: false },
     }
   },
@@ -131,7 +132,7 @@ export const morningCheckInPrompt = {
 export const saveSociusTodayCheckInTool = {
   name: 'save_socius_today_check_in',
   title: 'Save Today check-in',
-  description: 'Save or replace today’s check-in only at the athlete’s explicit request. Ask for all five ratings from 1 (worst) to 5 (best), so 5 means very low stress, fatigue and soreness. Never infer ratings. Confirm the local date and UTC offset (minutes west positive) if unknown. Relative answers are for cached widgets only. If uncertain, read back before retrying.',
+  description: 'Save or replace today’s check-in only at the athlete’s explicit request. Collect all five ratings in chat or voice, asking only for missing values from 1 (worst) to 5 (best), so 5 means very low stress, fatigue and soreness. Never infer ratings. Confirm the local date and UTC offset (minutes west positive) if unknown. Relative answers are for cached widgets only. If uncertain, read back before retrying.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -143,7 +144,7 @@ export const saveSociusTodayCheckInTool = {
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-  _meta: { ui: { visibility: ['app', 'model'] } },
+  _meta: { ui: { visibility: ['model'] } },
 } as const
 
 function validOffset(value: unknown): value is number {
@@ -221,8 +222,8 @@ const legacyCheckInHandoff = {
 }
 
 const retiredCheckInPreview = {
-  title: 'Open the updated Today view',
-  summary: 'Reopen Today to save your five check-in answers. Then ask “Draft today’s session” in SociusFit chat.',
+  title: 'Check in through chat',
+  summary: 'Give Alfred or ChatGPT your five check-in ratings before requesting a draft.',
   reasons: [],
   actions: [],
 }
