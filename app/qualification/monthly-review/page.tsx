@@ -60,7 +60,7 @@ export default async function MonthlyReviewPage({
 }
 
 function ReviewResults({ review }: { review: Awaited<ReturnType<typeof readMonthlyTrainingReview>> }) {
-  const { adherence, resistanceExposure, window, interpretations } = review
+  const { adherence, resistanceExposure, goalOutcomes, window, interpretations } = review
   const totals = adherence.totals
   const due = adherence.followThrough
   const sets = adherence.reviewedSets
@@ -133,10 +133,18 @@ function ReviewResults({ review }: { review: Awaited<ReturnType<typeof readMonth
         </table>}
       </section>
       <section aria-labelledby="outcome-heading" className="space-y-2">
-        <h2 id="outcome-heading" className="text-xl font-semibold">Goal progress unavailable</h2>
-        <p>{review.goalOutcomes.reason === 'no_linked_baseline' ? 'No measured baseline is linked in the verified schedule.'
-          : review.goalOutcomes.reason === 'goal_binding_unavailable' ? 'The schedule cannot establish a goal measurement.'
-            : 'This review has not verified comparable observations.'}</p>
+        {goalOutcomes.status === 'assessed' ? <>
+          <h2 id="outcome-heading" className="text-xl font-semibold">Goal progress</h2>
+          <p>{goalOutcomes.metric} ({goalOutcomes.method})</p>
+          <p>{goalOutcomes.baseline.date}: {goalOutcomes.baseline.value} {goalOutcomes.unit}
+            {' to '}{goalOutcomes.followUp.date}: {goalOutcomes.followUp.value} {goalOutcomes.unit}</p>
+          <p>{goalOutcomes.delta === 0 ? 'Unchanged' : goalOutcomes.improvement ? 'Improved' : 'Declined'}</p>
+        </> : <>
+          <h2 id="outcome-heading" className="text-xl font-semibold">Goal progress unavailable</h2>
+          <p>{goalOutcomes.reason === 'no_linked_baseline' ? 'No measured baseline is linked in the verified schedule.'
+            : goalOutcomes.reason === 'goal_binding_unavailable' ? 'The schedule cannot establish a goal measurement.'
+              : 'This review has not verified comparable observations.'}</p>
+        </>}
         <p>{interpretations.outcomes}</p>
       </section>
     </>
